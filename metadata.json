@@ -1,0 +1,6 @@
+{
+  "name": "Pijar Mandiri",
+  "description": "Aplikasi koperasi dan SDM Pijar Mandiri dengan database SQLite bddhrd, login login_app.mlebu, dan sinkronisasi otomatis berkala.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

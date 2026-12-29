@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Pijar Mandiri</string>
+    <string name="app_tagline">Koperasi &amp; SDM Terpadu</string>
+    <string name="cd_app_logo">Logo Pijar Mandiri</string>
+    <string name="cd_login_banner">Ilustrasi Pijar Mandiri</string>
+    <string name="cd_empty_news">Ilustrasi berita kosong</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_notification">Notification</string>
+    <string name="nav_account">Account</string>
+    <string name="menu_karyawan">Karyawan</string>
+    <string name="menu_simpanan">Simpanan</string>
+    <string name="menu_pinjaman">Pinjaman</string>
+    <string name="menu_angsuran">Angsuran</string>
+    <string name="menu_pengambilan">Pengambilan</string>
+    <string name="menu_laporan">Laporan</string>
+    <string name="menu_setting">Setting</string>
+</resources>
