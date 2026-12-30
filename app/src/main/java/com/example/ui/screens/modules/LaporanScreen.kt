@@ -44,6 +44,11 @@ import com.example.ui.components.PijarModuleTopBar
 import com.example.ui.theme.PijarTheme
 import com.example.ui.util.formatDateTime
 import com.example.ui.util.formatRupiah
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 @Composable
 fun LaporanScreen(
@@ -272,3 +277,20 @@ private fun ReportBarRow(
         }
     }
 }
+
+@Preview(name = "Laporan - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Laporan - Light", showBackground = true)
+@Composable
+private fun LaporanScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        LaporanScreen(
+            summary = PreviewFixtures.summary,
+            simpananPokok = 45_000_000L,
+            simpananWajib = 80_500_000L,
+            simpananSukarela = 60_000_000L,
+            databaseName = "bddhrd",
+            onBack = {}
+        )
+    }
+}
+

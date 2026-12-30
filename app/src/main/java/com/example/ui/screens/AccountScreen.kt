@@ -51,6 +51,11 @@ import com.example.data.local.UserSessionEntity
 import com.example.ui.components.PijarCard
 import com.example.ui.components.ThemeModeSelector
 import com.example.ui.util.formatDateTime
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 @Composable
 fun AccountScreen(
@@ -350,3 +355,20 @@ private fun InfoRow(
         )
     }
 }
+
+@Preview(name = "Account - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Account - Light", showBackground = true)
+@Composable
+private fun AccountScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        AccountScreen(
+            session = PreviewFixtures.sessionFullAccess,
+            settings = PreviewFixtures.settings,
+            pendingCount = 2,
+            onSelectThemeMode = {},
+            onSyncNow = {},
+            onLogout = {}
+        )
+    }
+}
+

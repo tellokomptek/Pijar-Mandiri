@@ -54,6 +54,11 @@ import com.example.ui.theme.PijarTheme
 import com.example.ui.util.formatDateShort
 import com.example.ui.util.formatRupiah
 import com.example.ui.util.parseDigitsToLong
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 @Composable
 fun PengambilanScreen(
@@ -308,3 +313,20 @@ private fun PengambilanFormDialog(
         }
     )
 }
+
+@Preview(name = "Pengambilan - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Pengambilan - Light", showBackground = true)
+@Composable
+private fun PengambilanScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        PengambilanScreen(
+            pengambilanList = PreviewFixtures.pengambilanList,
+            karyawanList = PreviewFixtures.karyawanList,
+            getSaldoTersedia = { 1_500_000L },
+            onSave = { _, _, _, _ -> },
+            onDelete = {},
+            onBack = {}
+        )
+    }
+}
+

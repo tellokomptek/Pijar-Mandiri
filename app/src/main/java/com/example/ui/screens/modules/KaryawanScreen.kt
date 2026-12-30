@@ -81,6 +81,11 @@ import com.example.ui.components.PijarCard
 import com.example.ui.components.PijarModuleTopBar
 import com.example.ui.components.SimpleEmptyState
 import com.example.ui.components.pijarTextFieldColors
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 private enum class KaryawanSortColumn(val label: String, val width: Dp) {
     NIK("NIK", 82.dp),
@@ -1061,3 +1066,19 @@ private fun DetailInfoRow(label: String, value: String) {
 private fun DetailInfoDivider() {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 }
+
+@Preview(name = "Karyawan - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Karyawan - Light", showBackground = true)
+@Composable
+private fun KaryawanScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        KaryawanScreen(
+            karyawanList = PreviewFixtures.karyawanList,
+            isLoading = false,
+            onRefresh = {},
+            onLoadFoto = { Result.success("") },
+            onBack = {}
+        )
+    }
+}
+

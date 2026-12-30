@@ -50,6 +50,11 @@ import com.example.ui.components.MetricMiniTile
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.theme.PijarTheme
 import com.example.ui.util.formatRupiah
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 private data class MenuItemSpec(
     val module: DashboardModule,
@@ -486,3 +491,35 @@ private fun DashboardMenuGridCard(
         }
     }
 }
+
+@Preview(name = "Dashboard Penuh - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Dashboard Penuh - Light", showBackground = true)
+@Composable
+private fun DashboardScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        DashboardScreen(
+            summary = PreviewFixtures.summary,
+            settings = PreviewFixtures.settings,
+            syncState = PreviewFixtures.syncState,
+            hasKspFullAccess = true,
+            onOpenModule = {},
+            onSyncClick = {}
+        )
+    }
+}
+
+@Preview(name = "Dashboard Terbatas - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun DashboardScreenRestrictedPreview() {
+    PijarMandiriTheme(darkTheme = true) {
+        DashboardScreen(
+            summary = PreviewFixtures.summary,
+            settings = PreviewFixtures.settings,
+            syncState = PreviewFixtures.syncState,
+            hasKspFullAccess = false,
+            onOpenModule = {},
+            onSyncClick = {}
+        )
+    }
+}
+

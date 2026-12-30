@@ -42,6 +42,11 @@ import com.example.ui.components.PijarCard
 import com.example.ui.components.SimpleEmptyState
 import com.example.ui.theme.PijarTheme
 import com.example.ui.util.formatDateTime
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 @Composable
 fun NotificationScreen(
@@ -202,3 +207,18 @@ fun NotificationScreen(
         }
     }
 }
+
+@Preview(name = "Notification - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Notification - Light", showBackground = true)
+@Composable
+private fun NotificationScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        NotificationScreen(
+            notifications = PreviewFixtures.notifications,
+            onMarkRead = {},
+            onMarkAllRead = {},
+            onClearAll = {}
+        )
+    }
+}
+

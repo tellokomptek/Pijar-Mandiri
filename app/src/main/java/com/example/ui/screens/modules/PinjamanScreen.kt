@@ -55,6 +55,11 @@ import com.example.ui.theme.PijarTheme
 import com.example.ui.util.formatDateShort
 import com.example.ui.util.formatRupiah
 import com.example.ui.util.parseDigitsToLong
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 @Composable
 fun PinjamanScreen(
@@ -358,3 +363,19 @@ private fun PinjamanFormDialog(
         }
     )
 }
+
+@Preview(name = "Pinjaman - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Pinjaman - Light", showBackground = true)
+@Composable
+private fun PinjamanScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        PinjamanScreen(
+            pinjamanList = PreviewFixtures.pinjamanList,
+            karyawanList = PreviewFixtures.karyawanList,
+            onSave = { _, _, _, _, _ -> },
+            onDelete = {},
+            onBack = {}
+        )
+    }
+}
+

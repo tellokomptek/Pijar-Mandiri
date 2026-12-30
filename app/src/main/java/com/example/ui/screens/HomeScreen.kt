@@ -56,6 +56,11 @@ import com.example.ui.components.SyncStatusPill
 import com.example.ui.screens.modules.resolveCoilImageModel
 import com.example.ui.theme.PijarTheme
 import com.example.ui.util.formatNewsExcerpt
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 @Composable
 fun HomeScreen(
@@ -421,4 +426,42 @@ private fun NewsPreviewCard(
         }
     }
 }
+
+@Preview(name = "Home Berita - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Home Berita - Light", showBackground = true)
+@Composable
+private fun HomeScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        HomeScreen(
+            session = PreviewFixtures.sessionFullAccess,
+            settings = PreviewFixtures.settings,
+            syncState = PreviewFixtures.syncState,
+            pendingCount = 2,
+            newsList = PreviewFixtures.newsList,
+            isLoadingNews = false,
+            onNewsClick = {},
+            onRefreshNews = {},
+            onSyncClick = {}
+        )
+    }
+}
+
+@Preview(name = "Home Kosong - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun HomeScreenEmptyPreview() {
+    PijarMandiriTheme(darkTheme = true) {
+        HomeScreen(
+            session = PreviewFixtures.sessionFullAccess,
+            settings = PreviewFixtures.settings,
+            syncState = PreviewFixtures.syncState,
+            pendingCount = 0,
+            newsList = emptyList(),
+            isLoadingNews = false,
+            onNewsClick = {},
+            onRefreshNews = {},
+            onSyncClick = {}
+        )
+    }
+}
+
 

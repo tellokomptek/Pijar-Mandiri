@@ -57,6 +57,11 @@ import com.example.ui.theme.PijarTheme
 import com.example.ui.util.formatDateShort
 import com.example.ui.util.formatRupiah
 import com.example.ui.util.parseDigitsToLong
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 private val jenisSimpananOptions = listOf("Semua", "Pokok", "Wajib", "Sukarela")
 
@@ -331,3 +336,19 @@ private fun SimpananFormDialog(
         }
     )
 }
+
+@Preview(name = "Simpanan - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Simpanan - Light", showBackground = true)
+@Composable
+private fun SimpananScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        SimpananScreen(
+            simpananList = PreviewFixtures.simpananList,
+            karyawanList = PreviewFixtures.karyawanList,
+            onSave = {},
+            onDelete = {},
+            onBack = {}
+        )
+    }
+}
+

@@ -57,6 +57,11 @@ import com.example.ui.theme.PijarTheme
 import com.example.ui.util.formatDateShort
 import com.example.ui.util.formatRupiah
 import com.example.ui.util.parseDigitsToLong
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 @Composable
 fun AngsuranScreen(
@@ -334,3 +339,19 @@ private fun AngsuranFormDialog(
         }
     )
 }
+
+@Preview(name = "Angsuran - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Angsuran - Light", showBackground = true)
+@Composable
+private fun AngsuranScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        AngsuranScreen(
+            angsuranList = PreviewFixtures.angsuranList,
+            activePinjamanList = PreviewFixtures.pinjamanList.filter { it.status == "Aktif" },
+            onSave = { _, _, _ -> },
+            onDelete = {},
+            onBack = {}
+        )
+    }
+}
+

@@ -42,6 +42,11 @@ import com.example.ui.components.PijarCard
 import com.example.ui.components.PijarModuleTopBar
 import com.example.ui.util.formatNewsBody
 import java.io.File
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 @Composable
 fun NewsScreen(
@@ -214,3 +219,16 @@ internal fun resolveCoilImageModel(source: String): Any? {
         null
     }
 }
+
+@Preview(name = "News Detail - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "News Detail - Light", showBackground = true)
+@Composable
+private fun NewsScreenPreview() {
+    PijarMandiriTheme(darkTheme = isSystemInDarkTheme()) {
+        NewsScreen(
+            news = PreviewFixtures.newsList.first(),
+            onBack = {}
+        )
+    }
+}
+

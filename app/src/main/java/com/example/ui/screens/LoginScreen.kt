@@ -83,6 +83,10 @@ import com.example.data.local.ThemeMode
 import com.example.data.repository.ConnectionFormData
 import com.example.ui.components.KoneksiServerForm
 import com.example.ui.components.pijarTextFieldColors
+import android.content.res.Configuration
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.preview.PreviewFixtures
+import com.example.ui.theme.PijarMandiriTheme
 
 @Composable
 fun LoginScreen(
@@ -577,3 +581,26 @@ fun ServerConnectionDialog(
         }
     )
 }
+
+@Preview(name = "Login - Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Login - Light", showBackground = true)
+@Composable
+private fun LoginScreenPreview() {
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    PijarMandiriTheme(darkTheme = isDark) {
+        LoginScreen(
+            settings = PreviewFixtures.settings,
+            isDarkTheme = isDark,
+            isLoggingIn = false,
+            isTestingConnection = false,
+            connectionTestStatus = null,
+            onClearConnectionStatus = {},
+            onToggleThemeMode = {},
+            onLogin = { _, _ -> },
+            onEnterOffline = {},
+            onSaveConnection = {},
+            onTestConnection = {}
+        )
+    }
+}
+
