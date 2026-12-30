@@ -16,12 +16,18 @@ data class KaryawanEntity(
     val nama: String,
     val jabatan: String,
     val departemen: String,
-    val noHp: String,
-    val tanggalMasuk: Long,
+    val noHp: String = "",
+    val tanggalMasuk: Long = 0L,
     val statusAktif: Boolean = true,
     val syncStatus: String = SyncStatus.PENDING_UPLOAD,
     val remoteId: String? = null,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val divisi: String = "",
+    val tipe: String = "",
+    val statusHarian: String = "",
+    val anggotaKsp: String = "Tidak",
+    val fotoSource: String = "",
+    val sortOrder: Int = Int.MAX_VALUE
 )
 
 @Entity(tableName = "simpanan")
@@ -117,3 +123,15 @@ data class UserSessionEntity(
     val loggedInAt: Long = System.currentTimeMillis(),
     val hasKspFullAccess: Boolean = true
 )
+
+@Entity(tableName = "news")
+data class NewsEntity(
+    @PrimaryKey val id: Long,
+    val title: String,
+    val content: String,
+    val imageSource: String = "",
+    val dateText: String = "",
+    val dateSort: Long = 0L,
+    val fetchedAt: Long = System.currentTimeMillis()
+)
+

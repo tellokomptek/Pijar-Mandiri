@@ -40,6 +40,7 @@ import com.example.ui.screens.NotificationScreen
 import com.example.ui.screens.modules.AngsuranScreen
 import com.example.ui.screens.modules.KaryawanScreen
 import com.example.ui.screens.modules.LaporanScreen
+import com.example.ui.screens.modules.NewsScreen
 import com.example.ui.screens.modules.PengambilanScreen
 import com.example.ui.screens.modules.PinjamanScreen
 import com.example.ui.screens.modules.SettingScreen
@@ -75,6 +76,9 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
     val syncLogs by viewModel.syncLogs.collectAsStateWithLifecycle()
+    val newsList by viewModel.newsList.collectAsStateWithLifecycle()
+    val isRefreshingNews by viewModel.isRefreshingNews.collectAsStateWithLifecycle()
+    val isRefreshingKaryawan by viewModel.isRefreshingKaryawan.collectAsStateWithLifecycle()
     val simpananPokok by viewModel.simpananPokokTotal.collectAsStateWithLifecycle()
     val simpananWajib by viewModel.simpananWajibTotal.collectAsStateWithLifecycle()
     val simpananSukarela by viewModel.simpananSukarelaTotal.collectAsStateWithLifecycle()
@@ -86,6 +90,7 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var activeModule by rememberSaveable { mutableStateOf<DashboardModule?>(null) }
+    var selectedNewsId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(feedback) {
         feedback?.let {
@@ -100,7 +105,20 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
     LaunchedEffect(session) {
         if (session == null) {
             activeModule = null
+            selectedNewsId = null
             selectedTab = MainTab.HOME
+        }
+    }
+
+    LaunchedEffect(session?.username, session?.authMode, settings.activeHost, settings.activePort) {
+        if (session?.authMode == "ONLINE" && settings.isServerConfigured) {
+            viewModel.refreshNews(showFeedbackMessage = false)
+        }
+    }
+
+    LaunchedEffect(activeModule, session?.authMode, settings.activeHost, settings.activePort) {
+        if (activeModule == DashboardModule.KARYAWAN && session?.authMode == "ONLINE" && settings.isServerConfigured) {
+            viewModel.refreshKaryawan(showFeedbackMessage = false)
         }
     }
 
@@ -148,8 +166,21 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
                 )
             }
         } else {
+            val currentNews = remember(selectedNewsId, newsList) {
+                selectedNewsId?.let { id -> newsList.firstOrNull { it.id == id } }
+            }
             val currentModule = activeModule
-            if (currentModule != null) {
+            if (currentNews != null) {
+                Scaffold(
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = { SnackbarHost(snackbarHostState) }
+                ) { _ ->
+                    NewsScreen(
+                        news = currentNews,
+                        onBack = { selectedNewsId = null }
+                    )
+                }
+            } else if (currentModule != null) {
                 Scaffold(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -157,8 +188,9 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
                     when (currentModule) {
                         DashboardModule.KARYAWAN -> KaryawanScreen(
                             karyawanList = karyawanList,
-                            onSave = viewModel::saveKaryawan,
-                            onDelete = viewModel::deleteKaryawan,
+                            isLoading = isRefreshingKaryawan,
+                            onRefresh = { viewModel.refreshKaryawan(showFeedbackMessage = true) },
+                            onLoadFoto = viewModel::loadKaryawanFoto,
                             onBack = { activeModule = null }
                         )
                         DashboardModule.SIMPANAN -> SimpananScreen(
@@ -243,6 +275,10 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
                                     settings = settings,
                                     syncState = syncState,
                                     pendingCount = summary.pendingSyncCount,
+                                    newsList = newsList,
+                                    isLoadingNews = isRefreshingNews,
+                                    onNewsClick = { selectedNewsId = it.id },
+                                    onRefreshNews = { viewModel.refreshNews(showFeedbackMessage = true) },
                                     onSyncClick = viewModel::syncNow
                                 )
                                 MainTab.DASHBOARD -> {

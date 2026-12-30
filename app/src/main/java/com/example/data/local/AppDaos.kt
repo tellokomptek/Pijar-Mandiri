@@ -5,13 +5,17 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface KaryawanDao {
-    @Query("SELECT * FROM karyawan ORDER BY nama ASC")
+    @Query("SELECT * FROM karyawan ORDER BY sortOrder ASC, nama ASC")
     fun observeAll(): Flow<List<KaryawanEntity>>
+
+    @Query("SELECT * FROM karyawan")
+    suspend fun getAllNow(): List<KaryawanEntity>
 
     @Query("SELECT COUNT(*) FROM karyawan WHERE statusAktif = 1")
     fun observeActiveCount(): Flow<Int>
@@ -22,6 +26,9 @@ interface KaryawanDao {
     @Query("SELECT * FROM karyawan WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): KaryawanEntity?
 
+    @Query("SELECT * FROM karyawan WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun getByRemoteId(remoteId: String): KaryawanEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: KaryawanEntity): Long
 
@@ -31,11 +38,53 @@ interface KaryawanDao {
     @Delete
     suspend fun delete(entity: KaryawanEntity)
 
+    @Query("UPDATE karyawan SET fotoSource = :fotoSource WHERE id = :id")
+    suspend fun updateFotoSource(id: Long, fotoSource: String)
+
+    @Query("DELETE FROM karyawan WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("UPDATE karyawan SET syncStatus = :status, remoteId = COALESCE(:remoteId, remoteId), updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateSyncStatus(id: Long, status: String, remoteId: String?, updatedAt: Long = System.currentTimeMillis())
 
     @Query("SELECT COUNT(*) FROM karyawan WHERE syncStatus != 'SYNCED'")
     fun observeUnsyncedCount(): Flow<Int>
+
+    @Transaction
+    suspend fun replaceSyncedFromRemote(remoteItems: List<KaryawanEntity>) {
+        val existing = getAllNow()
+        val existingByRemoteId = existing
+            .filter { !it.remoteId.isNullOrBlank() }
+            .associateBy { it.remoteId!! }
+        val remoteIdsKept = mutableSetOf<String>()
+
+        remoteItems.forEach { incoming ->
+            val key = incoming.remoteId
+            val old = if (!key.isNullOrBlank()) existingByRemoteId[key] else null
+            if (!key.isNullOrBlank()) remoteIdsKept.add(key)
+
+            if (old != null) {
+                update(
+                    incoming.copy(
+                        id = old.id,
+                        noHp = old.noHp,
+                        tanggalMasuk = old.tanggalMasuk,
+                        fotoSource = old.fotoSource,
+                        syncStatus = SyncStatus.SYNCED
+                    )
+                )
+            } else {
+                insert(incoming.copy(id = 0L, syncStatus = SyncStatus.SYNCED))
+            }
+        }
+
+        val staleSyncedIds = existing
+            .filter { it.syncStatus == SyncStatus.SYNCED && (it.remoteId.isNullOrBlank() || it.remoteId !in remoteIdsKept) }
+            .map { it.id }
+        if (staleSyncedIds.isNotEmpty()) {
+            deleteByIds(staleSyncedIds)
+        }
+    }
 }
 
 @Dao
@@ -214,3 +263,24 @@ interface UserSessionDao {
     @Query("DELETE FROM user_session")
     suspend fun clearSession()
 }
+
+@Dao
+interface NewsDao {
+    @Query("SELECT * FROM news ORDER BY dateSort DESC, id DESC")
+    fun observeAll(): Flow<List<NewsEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<NewsEntity>)
+
+    @Query("DELETE FROM news")
+    suspend fun clearAll()
+
+    @Transaction
+    suspend fun replaceAll(items: List<NewsEntity>) {
+        clearAll()
+        if (items.isNotEmpty()) {
+            insertAll(items)
+        }
+    }
+}
+

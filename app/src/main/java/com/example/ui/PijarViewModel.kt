@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.AngsuranEntity
 import com.example.data.local.ConnectionSettings
 import com.example.data.local.KaryawanEntity
+import com.example.data.local.NewsEntity
 import com.example.data.local.NotificationEntity
 import com.example.data.local.PengambilanEntity
 import com.example.data.local.PinjamanEntity
@@ -79,6 +80,9 @@ class PijarViewModel(private val repository: PijarRepository) : ViewModel() {
     val syncLogs: StateFlow<List<SyncLogEntity>> = repository.syncLogsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val newsList: StateFlow<List<NewsEntity>> = repository.newsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val simpananPokokTotal: StateFlow<Long> = repository.simpananPokokTotalFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
@@ -93,6 +97,12 @@ class PijarViewModel(private val repository: PijarRepository) : ViewModel() {
 
     private val _isTestingConnection = MutableStateFlow(false)
     val isTestingConnection: StateFlow<Boolean> = _isTestingConnection.asStateFlow()
+
+    private val _isRefreshingNews = MutableStateFlow(false)
+    val isRefreshingNews: StateFlow<Boolean> = _isRefreshingNews.asStateFlow()
+
+    private val _isRefreshingKaryawan = MutableStateFlow(false)
+    val isRefreshingKaryawan: StateFlow<Boolean> = _isRefreshingKaryawan.asStateFlow()
 
     private val _connectionTestStatus = MutableStateFlow<String?>(null)
     val connectionTestStatus: StateFlow<String?> = _connectionTestStatus.asStateFlow()
@@ -219,6 +229,46 @@ class PijarViewModel(private val repository: PijarRepository) : ViewModel() {
             }
         }
     }
+
+    fun refreshNews(showFeedbackMessage: Boolean = false) {
+        if (_isRefreshingNews.value) return
+        viewModelScope.launch {
+            _isRefreshingNews.value = true
+            val result = repository.refreshNews()
+            _isRefreshingNews.value = false
+            result.onSuccess { count ->
+                if (showFeedbackMessage) {
+                    val msg = if (count > 0) "$count berita terbaru dimuat." else "Belum ada berita aktif."
+                    showFeedback(msg)
+                }
+            }.onFailure { err ->
+                if (showFeedbackMessage) {
+                    showFeedback(err.message ?: "Gagal memuat berita.", isError = true)
+                }
+            }
+        }
+    }
+
+    fun refreshKaryawan(showFeedbackMessage: Boolean = false) {
+        if (_isRefreshingKaryawan.value) return
+        viewModelScope.launch {
+            _isRefreshingKaryawan.value = true
+            val result = repository.refreshKaryawan()
+            _isRefreshingKaryawan.value = false
+            result.onSuccess { count ->
+                if (showFeedbackMessage) {
+                    showFeedback("$count data karyawan aktif dimuat dari bddhrd.")
+                }
+            }.onFailure { err ->
+                if (showFeedbackMessage) {
+                    showFeedback(err.message ?: "Gagal memuat data karyawan.", isError = true)
+                }
+            }
+        }
+    }
+
+    suspend fun loadKaryawanFoto(karyawan: KaryawanEntity): Result<String> =
+        repository.loadKaryawanFoto(karyawan)
 
     // --- Karyawan ---
     fun saveKaryawan(entity: KaryawanEntity) {

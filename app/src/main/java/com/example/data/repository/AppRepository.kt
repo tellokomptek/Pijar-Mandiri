@@ -7,6 +7,7 @@ import com.example.data.local.ConnectionMode
 import com.example.data.local.ConnectionSettings
 import com.example.data.local.ThemeMode
 import com.example.data.local.KaryawanEntity
+import com.example.data.local.NewsEntity
 import com.example.data.local.NotificationEntity
 import com.example.data.local.PengambilanEntity
 import com.example.data.local.PinjamanEntity
@@ -19,12 +20,17 @@ import com.example.data.remote.ApiClientFactory
 import com.example.data.remote.KnockProtocol
 import com.example.data.remote.LoginRequest
 import com.example.data.remote.MySqlDatabaseClient
+import com.example.data.remote.MySqlNewsItem
 import com.example.data.remote.PortKnocker
 import com.example.data.sync.SyncManager
 import com.example.data.sync.SyncState
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.roundToLong
 
 data class ConnectionFormData(
@@ -89,7 +95,9 @@ data class DashboardSummary(
 class PijarRepository(
     private val db: BddhrdDatabase,
     private val preferences: AppPreferences,
-    private val syncManager: SyncManager
+    private val syncManager: SyncManager,
+    private val newsImageDir: File,
+    private val karyawanPhotoDir: File
 ) {
     val settingsFlow: Flow<ConnectionSettings> = preferences.settingsFlow
     val sessionFlow: Flow<UserSessionEntity?> = db.userSessionDao().observeSession()
@@ -104,6 +112,7 @@ class PijarRepository(
     val notificationsFlow: Flow<List<NotificationEntity>> = db.notificationDao().observeAll()
     val unreadNotificationsCountFlow: Flow<Int> = db.notificationDao().observeUnreadCount()
     val syncLogsFlow: Flow<List<SyncLogEntity>> = db.syncLogDao().observeRecent()
+    val newsFlow: Flow<List<NewsEntity>> = db.newsDao().observeAll()
 
     val totalPendingSyncFlow: Flow<Int> = combine(
         db.karyawanDao().observeUnsyncedCount(),
@@ -490,6 +499,421 @@ class PijarRepository(
     }
 
     suspend fun triggerSyncNow(): Result<String> = syncManager.syncNow(isAutomatic = false)
+
+    // --- Berita (bddhrd.news) ---
+    suspend fun refreshNews(): Result<Int> {
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Berita hanya dimuat melalui koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        if (settings.shouldKnockBeforeConnect && !settings.isKnockTicketValid) {
+            val knockRes = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (knockRes.isFailure) {
+                return Result.failure(
+                    knockRes.exceptionOrNull() ?: IllegalStateException("Port knock gagal.")
+                )
+            }
+            preferences.updateLastWanKnock(System.currentTimeMillis())
+        }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+
+        var newsRes = MySqlDatabaseClient.fetchActiveNews(
+            host = settings.activeHost,
+            port = targetPort,
+            database = settings.databaseName,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword
+        )
+
+        if (newsRes.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(newsRes.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                newsRes = MySqlDatabaseClient.fetchActiveNews(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    database = settings.databaseName,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword
+                )
+            }
+        }
+
+        return newsRes.map { items ->
+            val entities = withContext(Dispatchers.IO) {
+                persistNewsImages(items)
+            }
+            db.newsDao().replaceAll(entities)
+            entities.size
+        }
+    }
+
+    private fun persistNewsImages(items: List<MySqlNewsItem>): List<NewsEntity> {
+        if (!newsImageDir.exists()) {
+            newsImageDir.mkdirs()
+        }
+        val activeFileNames = mutableSetOf<String>()
+        val now = System.currentTimeMillis()
+
+        val entities = items.map { item ->
+            val resolvedSource = resolveNewsImageSource(item, activeFileNames)
+            NewsEntity(
+                id = item.id,
+                title = item.title,
+                content = item.content,
+                imageSource = resolvedSource,
+                dateText = item.dateText,
+                dateSort = item.dateSort,
+                fetchedAt = now
+            )
+        }
+
+        runCatching {
+            newsImageDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name !in activeFileNames) {
+                    file.delete()
+                }
+            }
+        }
+        return entities
+    }
+
+    private fun resolveNewsImageSource(
+        item: MySqlNewsItem,
+        activeFileNames: MutableSet<String>
+    ): String {
+        val rawBytes = item.imageBytes
+        if (rawBytes != null && rawBytes.isNotEmpty()) {
+            return writeImageFile(item.id, rawBytes, activeFileNames)
+        }
+
+        val text = item.imageText.trim()
+        if (text.isEmpty()) return ""
+
+        if (text.startsWith("http://", ignoreCase = true) ||
+            text.startsWith("https://", ignoreCase = true)
+        ) {
+            return text
+        }
+
+        if (text.startsWith("data:image/", ignoreCase = true) && text.contains(";base64,", ignoreCase = true)) {
+            val base64Part = text.substringAfter(";base64,")
+            val decoded = runCatching { Base64.decode(base64Part, Base64.DEFAULT) }.getOrNull()
+            if (decoded != null && decoded.isNotEmpty()) {
+                return writeImageFile(item.id, decoded, activeFileNames)
+            }
+            return ""
+        }
+
+        if (text.length > 100 && !text.contains(' ') && !text.contains("://")) {
+            val compact = text.replace("\n", "").replace("\r", "")
+            val decoded = runCatching { Base64.decode(compact, Base64.DEFAULT) }.getOrNull()
+            if (decoded != null && decoded.size >= 16) {
+                return writeImageFile(item.id, decoded, activeFileNames)
+            }
+        }
+
+        return text
+    }
+
+    private fun writeImageFile(
+        newsId: Long,
+        bytes: ByteArray,
+        activeFileNames: MutableSet<String>
+    ): String {
+        val ext = detectImageExtension(bytes)
+        val fileName = "news_${newsId}.$ext"
+        return runCatching {
+            val target = File(newsImageDir, fileName)
+            target.writeBytes(bytes)
+            activeFileNames.add(fileName)
+            target.absolutePath
+        }.getOrDefault("")
+    }
+
+    private fun detectImageExtension(bytes: ByteArray): String {
+        if (bytes.size >= 4) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            val b2 = bytes[2].toInt() and 0xFF
+            val b3 = bytes[3].toInt() and 0xFF
+            if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return "png"
+            if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return "jpg"
+            if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46) return "gif"
+            if (b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46) return "webp"
+        }
+        return "img"
+    }
+
+    private fun resolveAndPersistImage(
+        dir: File,
+        baseName: String,
+        rawBytes: ByteArray?,
+        rawText: String,
+        activeFileNames: MutableSet<String>? = null
+    ): String {
+        if (!dir.exists()) dir.mkdirs()
+
+        if (rawBytes != null && rawBytes.isNotEmpty()) {
+            return writeImageToDir(dir, baseName, rawBytes, activeFileNames)
+        }
+
+        val text = rawText.trim()
+        if (text.isEmpty()) return ""
+
+        if (text.startsWith("http://", ignoreCase = true) ||
+            text.startsWith("https://", ignoreCase = true)
+        ) {
+            return text
+        }
+
+        if (text.startsWith("data:image/", ignoreCase = true) && text.contains(";base64,", ignoreCase = true)) {
+            val base64Part = text.substringAfter(";base64,")
+            val decoded = runCatching { Base64.decode(base64Part, Base64.DEFAULT) }.getOrNull()
+            if (decoded != null && decoded.isNotEmpty()) {
+                return writeImageToDir(dir, baseName, decoded, activeFileNames)
+            }
+            return ""
+        }
+
+        if (text.length > 100 && !text.contains(' ') && !text.contains("://")) {
+            val compact = text.replace("\n", "").replace("\r", "")
+            val decoded = runCatching { Base64.decode(compact, Base64.DEFAULT) }.getOrNull()
+            if (decoded != null && decoded.size >= 16) {
+                return writeImageToDir(dir, baseName, decoded, activeFileNames)
+            }
+        }
+
+        return text
+    }
+
+    private fun writeImageToDir(
+        dir: File,
+        baseName: String,
+        bytes: ByteArray,
+        activeFileNames: MutableSet<String>?
+    ): String {
+        val ext = detectImageExtension(bytes)
+        val fileName = "$baseName.$ext"
+        return runCatching {
+            val target = File(dir, fileName)
+            target.writeBytes(bytes)
+            activeFileNames?.add(fileName)
+            target.absolutePath
+        }.getOrDefault("")
+    }
+
+    private suspend fun ensureKnockTicketValid(settings: ConnectionSettings): Result<Unit> {
+        if (settings.shouldKnockBeforeConnect && !settings.isKnockTicketValid) {
+            val knockRes = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (knockRes.isFailure) {
+                return Result.failure(
+                    knockRes.exceptionOrNull() ?: IllegalStateException("Port knock gagal.")
+                )
+            }
+            preferences.updateLastWanKnock(System.currentTimeMillis())
+        }
+        return Result.success(Unit)
+    }
+
+    // --- Karyawan Remote Sync (bddhrd.karyawan) ---
+    suspend fun refreshKaryawan(): Result<Int> {
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Data karyawan hanya dimuat melalui koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+
+        var res = MySqlDatabaseClient.fetchActiveKaryawan(
+            host = settings.activeHost,
+            port = targetPort,
+            database = settings.databaseName,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.fetchActiveKaryawan(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    database = settings.databaseName,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword
+                )
+            }
+        }
+
+        return res.map { remoteItems ->
+            val now = System.currentTimeMillis()
+            val entities = remoteItems.map { item ->
+                KaryawanEntity(
+                    id = 0L,
+                    nik = item.nik.ifBlank { item.uid },
+                    nama = item.nama.ifBlank { "(Tanpa Nama)" },
+                    jabatan = item.jabatan,
+                    departemen = item.departemen,
+                    noHp = "",
+                    tanggalMasuk = 0L,
+                    statusAktif = true,
+                    syncStatus = SyncStatus.SYNCED,
+                    remoteId = item.uid,
+                    updatedAt = now,
+                    divisi = item.divisi,
+                    tipe = item.tipe,
+                    statusHarian = item.statusHarian,
+                    anggotaKsp = item.anggotaKsp,
+                    fotoSource = "",
+                    sortOrder = item.sortOrder
+                )
+            }
+            db.karyawanDao().replaceSyncedFromRemote(entities)
+            entities.size
+        }
+    }
+
+    suspend fun loadKaryawanFoto(karyawan: KaryawanEntity): Result<String> {
+        // Gunakan cache lokal atau URL jika sudah tersedia
+        val existing = karyawan.fotoSource.trim()
+        if (existing.isNotEmpty()) {
+            if (existing.startsWith("http://", ignoreCase = true) ||
+                existing.startsWith("https://", ignoreCase = true)
+            ) {
+                return Result.success(existing)
+            }
+            if (existing.startsWith("/") && File(existing).let { it.exists() && it.length() > 0L }) {
+                return Result.success(existing)
+            }
+        }
+
+        val uid = karyawan.remoteId?.trim().orEmpty()
+        if (uid.isEmpty()) {
+            return Result.success("")
+        }
+
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured || settings.serverProtocol != ServerProtocol.MYSQL || !syncManager.isOnline()) {
+            return Result.success("")
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+
+        var res = MySqlDatabaseClient.fetchKaryawanFoto(
+            host = settings.activeHost,
+            port = targetPort,
+            database = settings.databaseName,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword,
+            uid = uid
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.fetchKaryawanFoto(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    database = settings.databaseName,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword,
+                    uid = uid
+                )
+            }
+        }
+
+        return res.map { foto ->
+            val safeFileKey = "emp_" + uid.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            val resolved = withContext(Dispatchers.IO) {
+                resolveAndPersistImage(
+                    dir = karyawanPhotoDir,
+                    baseName = safeFileKey,
+                    rawBytes = foto.bytes,
+                    rawText = foto.text
+                )
+            }
+            if (resolved.isNotBlank()) {
+                db.karyawanDao().updateFotoSource(karyawan.id, resolved)
+            }
+            resolved
+        }
+    }
 
     // --- Karyawan CRUD ---
     suspend fun saveKaryawan(entity: KaryawanEntity) {

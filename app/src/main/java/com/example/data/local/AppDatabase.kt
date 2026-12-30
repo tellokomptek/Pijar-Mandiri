@@ -14,9 +14,10 @@ import androidx.room.RoomDatabase
         PengambilanEntity::class,
         NotificationEntity::class,
         SyncLogEntity::class,
-        UserSessionEntity::class
+        UserSessionEntity::class,
+        NewsEntity::class
     ],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class BddhrdDatabase : RoomDatabase() {
@@ -28,6 +29,7 @@ abstract class BddhrdDatabase : RoomDatabase() {
     abstract fun notificationDao(): NotificationDao
     abstract fun syncLogDao(): SyncLogDao
     abstract fun userSessionDao(): UserSessionDao
+    abstract fun newsDao(): NewsDao
 
     companion object {
         const val DATABASE_NAME = "bddhrd"

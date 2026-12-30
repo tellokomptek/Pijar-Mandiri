@@ -9,7 +9,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.ResultSet
+import java.sql.ResultSetMetaData
 import java.sql.Timestamp
+import java.sql.Types
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 data class MySqlLoginUser(
     val userId: String,
@@ -18,6 +23,34 @@ data class MySqlLoginUser(
     val nik: String,
     val role: String,
     val hasKspFullAccess: Boolean
+)
+
+data class MySqlNewsItem(
+    val id: Long,
+    val title: String,
+    val content: String,
+    val imageBytes: ByteArray?,
+    val imageText: String,
+    val dateText: String,
+    val dateSort: Long
+)
+
+data class MySqlKaryawanItem(
+    val uid: String,
+    val nik: String,
+    val nama: String,
+    val departemen: String,
+    val divisi: String,
+    val jabatan: String,
+    val tipe: String,
+    val statusHarian: String,
+    val anggotaKsp: String,
+    val sortOrder: Int
+)
+
+data class MySqlKaryawanFoto(
+    val bytes: ByteArray?,
+    val text: String
 )
 
 data class MySqlSyncSummary(
@@ -461,4 +494,351 @@ object MySqlDatabaseClient {
             )
         }
     }
+
+    suspend fun fetchActiveNews(
+        host: String,
+        port: Int,
+        database: String,
+        dbUser: String,
+        dbPassword: String
+    ): Result<List<MySqlNewsItem>> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val safeDb = database.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_]+$")) } ?: "bddhrd"
+        val sql = "SELECT a.* FROM `$safeDb`.`news` a WHERE a.aktif = 1 ORDER BY a.date DESC"
+        try {
+            openConnection(host, port, safeDb, dbUser, dbPassword).use { conn ->
+                conn.prepareStatement(sql).use { stmt ->
+                    stmt.executeQuery().use { rs ->
+                        val meta = rs.metaData
+                        val columnMap = buildColumnIndexMap(meta)
+
+                        val idIdx = findColumnIndex(columnMap, "id", "id_news", "news_id", "kode", "no")
+                        val titleIdx = findColumnIndex(columnMap, "title", "judul", "subject", "headline")
+                        val contentIdx = findColumnIndex(
+                            columnMap,
+                            "value",
+                            "isi",
+                            "content",
+                            "konten",
+                            "berita",
+                            "body",
+                            "deskripsi",
+                            "keterangan"
+                        )
+                        val imageIdx = findColumnIndex(
+                            columnMap,
+                            "images",
+                            "image",
+                            "foto",
+                            "gambar",
+                            "img",
+                            "photo",
+                            "thumbnail"
+                        )
+                        val dateIdx = findColumnIndex(
+                            columnMap,
+                            "date",
+                            "tanggal",
+                            "tgl",
+                            "created_at",
+                            "updated_at"
+                        )
+
+                        val results = mutableListOf<MySqlNewsItem>()
+                        var rowNum = 0L
+                        while (rs.next()) {
+                            rowNum++
+                            val title = readTextColumn(rs, titleIdx).ifBlank { "Berita #$rowNum" }
+                            val content = readTextColumn(rs, contentIdx)
+                            val (dateText, dateSort) = readDateColumn(rs, dateIdx)
+                            val (imageBytes, imageText) = readImageColumn(rs, meta, imageIdx)
+                            val id = readIdColumn(rs, idIdx, fallback = generateStableId(title, dateSort, rowNum))
+
+                            results.add(
+                                MySqlNewsItem(
+                                    id = id,
+                                    title = title,
+                                    content = content,
+                                    imageBytes = imageBytes,
+                                    imageText = imageText,
+                                    dateText = dateText,
+                                    dateSort = dateSort
+                                )
+                            )
+                        }
+                        Result.success(results)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("doesn't exist", ignoreCase = true) ->
+                    "Tabel $safeDb.news belum tersedia di server."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memuat berita."
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat memuat berita."
+                else -> "Gagal memuat berita: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        }
+    }
+
+    private fun buildColumnIndexMap(meta: ResultSetMetaData): Map<String, Int> {
+        val map = LinkedHashMap<String, Int>()
+        for (i in 1..meta.columnCount) {
+            val label = meta.getColumnLabel(i)?.lowercase(Locale.ROOT).orEmpty()
+            val name = meta.getColumnName(i)?.lowercase(Locale.ROOT).orEmpty()
+            if (label.isNotBlank()) map.putIfAbsent(label, i)
+            if (name.isNotBlank()) map.putIfAbsent(name, i)
+        }
+        return map
+    }
+
+    private fun findColumnIndex(map: Map<String, Int>, vararg candidates: String): Int? {
+        for (candidate in candidates) {
+            val idx = map[candidate.lowercase(Locale.ROOT)]
+            if (idx != null) return idx
+        }
+        return null
+    }
+
+    private fun readIdColumn(rs: ResultSet, idx: Int?, fallback: Long): Long {
+        if (idx == null) return fallback
+        return runCatching {
+            val raw = rs.getObject(idx) ?: return@runCatching fallback
+            when (raw) {
+                is Number -> raw.toLong()
+                else -> raw.toString().trim().toLongOrNull() ?: fallback
+            }
+        }.getOrDefault(fallback)
+    }
+
+    private fun generateStableId(title: String, dateSort: Long, rowNum: Long): Long {
+        val hash = ("$title|$dateSort|$rowNum").hashCode().toLong()
+        return if (hash >= 0L) hash + 1L else -hash
+    }
+
+    private fun readTextColumn(rs: ResultSet, idx: Int?): String {
+        if (idx == null) return ""
+        return runCatching {
+            val obj = rs.getObject(idx) ?: return@runCatching ""
+            when (obj) {
+                is ByteArray -> String(obj, Charsets.UTF_8).trim()
+                else -> obj.toString().trim()
+            }
+        }.getOrDefault("")
+    }
+
+    private fun readDateColumn(rs: ResultSet, idx: Int?): Pair<String, Long> {
+        if (idx == null) return "" to 0L
+        return runCatching {
+            val obj = rs.getObject(idx) ?: return@runCatching "" to 0L
+            when (obj) {
+                is Timestamp -> formatDateObj(obj.time)
+                is java.sql.Date -> formatDateObj(obj.time)
+                is java.util.Date -> formatDateObj(obj.time)
+                else -> {
+                    val raw = obj.toString().trim()
+                    val parsed = parseSqlDateString(raw)
+                    if (parsed > 0L) {
+                        formatDateObj(parsed)
+                    } else {
+                        raw to 0L
+                    }
+                }
+            }
+        }.getOrDefault("" to 0L)
+    }
+
+    private fun formatDateObj(epochMs: Long): Pair<String, Long> {
+        val sdf = SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("id-ID"))
+        return sdf.format(java.util.Date(epochMs)) to epochMs
+    }
+
+    private fun parseSqlDateString(raw: String): Long {
+        if (raw.isBlank() || raw.startsWith("0000-00-00")) return 0L
+        val patterns = listOf(
+            "yyyy-MM-dd HH:mm:ss.S",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd"
+        )
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.ROOT).parse(raw)?.time ?: 0L
+            }.getOrDefault(0L)
+            if (parsed > 0L) return parsed
+        }
+        return 0L
+    }
+
+    private fun readImageColumn(rs: ResultSet, meta: ResultSetMetaData, idx: Int?): Pair<ByteArray?, String> {
+        if (idx == null) return null to ""
+        return runCatching {
+            val sqlType = meta.getColumnType(idx)
+            val isBinaryType = sqlType == Types.BLOB ||
+                sqlType == Types.BINARY ||
+                sqlType == Types.VARBINARY ||
+                sqlType == Types.LONGVARBINARY
+            val obj = rs.getObject(idx) ?: return@runCatching null to ""
+            if (obj is ByteArray) {
+                if (obj.isEmpty()) return@runCatching null to ""
+                // Some MySQL schemas store a URL/path string inside a BLOB/VARBINARY column
+                val asText = if (!looksLikeImageBinary(obj)) {
+                    String(obj, Charsets.UTF_8).trim()
+                } else ""
+                if (asText.startsWith("http://", ignoreCase = true) ||
+                    asText.startsWith("https://", ignoreCase = true) ||
+                    asText.startsWith("data:image/", ignoreCase = true)
+                ) {
+                    null to asText
+                } else if (isBinaryType || looksLikeImageBinary(obj)) {
+                    obj to ""
+                } else {
+                    null to asText
+                }
+            } else {
+                null to obj.toString().trim()
+            }
+        }.getOrDefault(null to "")
+    }
+
+    private fun looksLikeImageBinary(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        val b2 = bytes[2].toInt() and 0xFF
+        val b3 = bytes[3].toInt() and 0xFF
+        // PNG
+        if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return true
+        // JPEG
+        if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return true
+        // GIF
+        if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46) return true
+        // WEBP (RIFF)
+        if (b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46) return true
+        // BMP
+        if (b0 == 0x42 && b1 == 0x4D) return true
+        return false
+    }
+
+    suspend fun fetchActiveKaryawan(
+        host: String,
+        port: Int,
+        database: String,
+        dbUser: String,
+        dbPassword: String
+    ): Result<List<MySqlKaryawanItem>> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val safeDb = database.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_]+$")) } ?: "bddhrd"
+        // Foto dimuat on-demand saat dialog detail dibuka agar daftar karyawan tetap ringan & cepat
+        val sql = """
+            SELECT a.uid, a.nomer, a.nama, c.dept, b.dvs, d.jobs, a.tipe, a.status_harian,
+                   IF(a.anggota_ksp = 1, 'Ya', 'Tidak') AS Anggota
+            FROM `$safeDb`.`karyawan` a
+            LEFT OUTER JOIN `$safeDb`.`divisi` b ON b.uid_div = a.uid_dvs
+            LEFT OUTER JOIN `$safeDb`.`departement` c ON c.uid = b.uid_dpt
+            LEFT OUTER JOIN `$safeDb`.`jobtitle` d ON d.uid = a.uid_job
+            WHERE IFNULL(a.tgl_keluar, '') = ''
+              AND a.status_harian NOT IN ('Sub Kontrak', 'Bule')
+            ORDER BY a.tipe, IF(a.anggota_ksp = 1, 0, 1), c.dept, b.dvs, d.jobs, a.nama
+        """.trimIndent()
+
+        try {
+            openConnection(host, port, safeDb, dbUser, dbPassword).use { conn ->
+                conn.prepareStatement(sql).use { stmt ->
+                    stmt.executeQuery().use { rs ->
+                        val items = mutableListOf<MySqlKaryawanItem>()
+                        var orderIdx = 0
+                        while (rs.next()) {
+                            val uid = rs.getString("uid")?.trim().orEmpty()
+                            val nik = rs.getString("nomer")?.trim().orEmpty()
+                            val nama = rs.getString("nama")?.trim().orEmpty()
+                            val dept = rs.getString("dept")?.trim().orEmpty()
+                            val dvs = rs.getString("dvs")?.trim().orEmpty()
+                            val jobs = rs.getString("jobs")?.trim().orEmpty()
+                            val tipe = rs.getString("tipe")?.trim().orEmpty()
+                            val statusHarian = rs.getString("status_harian")?.trim().orEmpty()
+                            val anggota = rs.getString("Anggota")?.trim().orEmpty().ifBlank { "Tidak" }
+
+                            items.add(
+                                MySqlKaryawanItem(
+                                    uid = uid.ifBlank { nik },
+                                    nik = nik,
+                                    nama = nama,
+                                    departemen = dept,
+                                    divisi = dvs,
+                                    jabatan = jobs,
+                                    tipe = tipe,
+                                    statusHarian = statusHarian,
+                                    anggotaKsp = anggota,
+                                    sortOrder = orderIdx++
+                                )
+                            )
+                        }
+                        Result.success(items)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("doesn't exist", ignoreCase = true) ->
+                    "Tabel karyawan/relasi di $safeDb belum tersedia."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memuat data karyawan."
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat memuat data karyawan."
+                else -> "Gagal memuat data karyawan: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        }
+    }
+
+    suspend fun fetchKaryawanFoto(
+        host: String,
+        port: Int,
+        database: String,
+        dbUser: String,
+        dbPassword: String,
+        uid: String
+    ): Result<MySqlKaryawanFoto> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi.")
+            )
+        }
+        val cleanUid = uid.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.success(MySqlKaryawanFoto(null, ""))
+        }
+        val safeDb = database.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_]+$")) } ?: "bddhrd"
+        val sql = "SELECT a.foto FROM `$safeDb`.`karyawan` a WHERE a.uid = ? LIMIT 1"
+        try {
+            openConnection(host, port, safeDb, dbUser, dbPassword).use { conn ->
+                conn.prepareStatement(sql).use { stmt ->
+                    stmt.setString(1, cleanUid)
+                    stmt.executeQuery().use { rs ->
+                        if (!rs.next()) {
+                            return@withContext Result.success(MySqlKaryawanFoto(null, ""))
+                        }
+                        val (bytes, text) = readImageColumn(rs, rs.metaData, 1)
+                        Result.success(MySqlKaryawanFoto(bytes, text))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("Gagal memuat foto: ${e.message ?: "Kesalahan SQL"}", e))
+        }
+    }
 }
+

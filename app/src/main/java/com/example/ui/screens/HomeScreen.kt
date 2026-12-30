@@ -16,15 +16,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,16 +41,21 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.ConnectionSettings
+import com.example.data.local.NewsEntity
 import com.example.data.local.UserSessionEntity
 import com.example.data.sync.SyncState
 import com.example.ui.components.PijarCard
 import com.example.ui.components.SyncStatusPill
+import com.example.ui.screens.modules.resolveCoilImageModel
 import com.example.ui.theme.PijarTheme
+import com.example.ui.util.formatNewsExcerpt
 
 @Composable
 fun HomeScreen(
@@ -52,6 +63,10 @@ fun HomeScreen(
     settings: ConnectionSettings,
     syncState: SyncState,
     pendingCount: Int,
+    newsList: List<NewsEntity>,
+    isLoadingNews: Boolean,
+    onNewsClick: (NewsEntity) -> Unit,
+    onRefreshNews: () -> Unit,
     onSyncClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -74,7 +89,7 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Top Brand Header + Live Sync Status
             item {
@@ -171,10 +186,12 @@ fun HomeScreen(
                 }
             }
 
-            // Section Title
+            // Section Title + Refresh Action
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -182,7 +199,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        androidx.compose.material3.Icon(
+                        Icon(
                             imageVector = Icons.Outlined.Newspaper,
                             contentDescription = "Berita",
                             tint = MaterialTheme.colorScheme.primary,
@@ -194,78 +211,214 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     }
-                    Text(
-                        text = "0 berita",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "${newsList.size} berita",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton(
+                            onClick = onRefreshNews,
+                            enabled = !isLoadingNews,
+                            modifier = Modifier.testTag("home_refresh_news_icon")
+                        ) {
+                            if (isLoadingNews) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Muat ulang berita",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            // Empty News State (explicitly requested by user: sementara kosong dlu)
-            item {
-                PijarCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home_empty_news_card"),
-                    containerColor = MaterialTheme.colorScheme.surface
-                ) {
-                    Column(
+            if (newsList.isEmpty()) {
+                // Empty News State
+                item {
+                    PijarCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .testTag("home_empty_news_card"),
+                        containerColor = MaterialTheme.colorScheme.surface
                     ) {
-                        // Soft rounded mat so the editorial illustration sits naturally in both Dark and Light modes
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFFF3F6F4),
-                            modifier = Modifier.fillMaxWidth(0.78f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            AsyncImage(
-                                model = R.drawable.img_empty_news_1798533028484,
-                                contentDescription = stringResource(R.string.cd_empty_news),
-                                placeholder = previewNews,
-                                error = previewNews,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(4f / 3f)
-                                    .padding(6.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                            // Soft rounded mat so the editorial illustration sits naturally in both Dark and Light modes
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color(0xFFF3F6F4),
+                                modifier = Modifier.fillMaxWidth(0.78f)
+                            ) {
+                                AsyncImage(
+                                    model = R.drawable.img_empty_news_1798533028484,
+                                    contentDescription = stringResource(R.string.cd_empty_news),
+                                    placeholder = previewNews,
+                                    error = previewNews,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(4f / 3f)
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = "Belum Ada Berita",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
                             )
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "Belum Ada Berita",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Isi berita dan pengumuman terbaru dari Pijar Mandiri sementara belum tersedia. Silakan periksa kembali secara berkala.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(18.dp))
-                        OutlinedButton(
-                            onClick = onSyncClick,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("refresh_news_button")
-                        ) {
-                            androidx.compose.material3.Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "Segarkan",
-                                modifier = Modifier.size(18.dp)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Isi berita dan pengumuman terbaru dari Pijar Mandiri sementara belum tersedia. Silakan periksa kembali secara berkala.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Periksa Pembaruan")
+                            Spacer(modifier = Modifier.height(18.dp))
+                            OutlinedButton(
+                                onClick = onRefreshNews,
+                                enabled = !isLoadingNews,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("refresh_news_button")
+                            ) {
+                                if (isLoadingNews) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = "Segarkan",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(if (isLoadingNews) "Memuat Berita..." else "Periksa Pembaruan")
+                            }
                         }
                     }
+                }
+            } else {
+                items(newsList, key = { it.id }) { news ->
+                    NewsPreviewCard(
+                        news = news,
+                        onClick = { onNewsClick(news) }
+                    )
                 }
             }
         }
     }
 }
+
+@Composable
+private fun NewsPreviewCard(
+    news: NewsEntity,
+    onClick: () -> Unit
+) {
+    val excerpt = remember(news.content) {
+        formatNewsExcerpt(news.content, maxChars = 95)
+    }
+    val imageModel = remember(news.imageSource) {
+        resolveCoilImageModel(news.imageSource)
+    }
+
+    PijarCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("news_item_${news.id}"),
+        containerColor = MaterialTheme.colorScheme.surface,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .size(82.dp)
+                    .clip(RoundedCornerShape(14.dp)),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+            ) {
+                if (imageModel != null) {
+                    AsyncImage(
+                        model = imageModel,
+                        contentDescription = news.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Newspaper,
+                            contentDescription = "Foto berita",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = news.title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (excerpt.isNotBlank()) {
+                    Text(
+                        text = excerpt,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (news.dateText.isNotBlank()) {
+                    Text(
+                        text = news.dateText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = "Baca berita",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
