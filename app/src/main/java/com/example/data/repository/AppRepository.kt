@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.local.AngsuranDetailEntity
 import com.example.data.local.AngsuranEntity
 import com.example.data.local.AppPreferences
 import com.example.data.local.BddhrdDatabase
@@ -9,12 +10,18 @@ import com.example.data.local.ThemeMode
 import com.example.data.local.KaryawanEntity
 import com.example.data.local.NewsEntity
 import com.example.data.local.NotificationEntity
+import com.example.data.local.PengambilanDetailEntity
 import com.example.data.local.PengambilanEntity
+import com.example.data.local.PeriodeKspEntity
+import com.example.data.local.PinjamanDetailEntity
 import com.example.data.local.PinjamanEntity
 import com.example.data.local.ServerProtocol
+import com.example.data.local.SimpananDetailEntity
 import com.example.data.local.SimpananEntity
 import com.example.data.local.SyncLogEntity
 import com.example.data.local.SyncStatus
+import com.example.data.local.UserDashboardSummaryEntity
+import com.example.data.local.UserProfileEntity
 import com.example.data.local.UserSessionEntity
 import com.example.data.remote.ApiClientFactory
 import com.example.data.remote.KnockProtocol
@@ -250,7 +257,8 @@ class PijarRepository(
                     token = "",
                     loginSource = "${settings.connectionMode.label} • MySQL ${settings.loginEndpoint}",
                     loggedInAt = System.currentTimeMillis(),
-                    hasKspFullAccess = user.hasKspFullAccess
+                    hasKspFullAccess = user.hasKspFullAccess,
+                    userId = user.userId
                 )
                 db.userSessionDao().saveSession(session)
                 preferences.setRememberUsername(cleanUser)
@@ -954,11 +962,13 @@ class PijarRepository(
         nominalPokok: Long,
         bungaPersen: Double,
         tenorBulan: Int,
-        keterangan: String
+        keterangan: String,
+        jenis: String = "Uang"
     ) {
         val totalBunga = (nominalPokok * (bungaPersen / 100.0)).roundToLong()
         val totalKewajiban = nominalPokok + totalBunga
         val now = System.currentTimeMillis()
+        val cleanJenis = jenis.trim().ifBlank { "Uang" }
         val entity = PinjamanEntity(
             karyawanId = karyawan.id,
             namaKaryawan = karyawan.nama,
@@ -971,12 +981,13 @@ class PijarRepository(
             status = "Aktif",
             keterangan = keterangan,
             syncStatus = SyncStatus.PENDING_UPLOAD,
-            updatedAt = now
+            updatedAt = now,
+            jenis = cleanJenis
         )
         db.pinjamanDao().insert(entity)
         addNotification(
-            "Pinjaman Baru Dicatat",
-            "Pinjaman untuk ${karyawan.nama} sebesar Rp $nominalPokok (tenor $tenorBulan bln).",
+            "Pinjaman $cleanJenis Dicatat",
+            "Pinjaman $cleanJenis untuk ${karyawan.nama} sebesar Rp $nominalPokok (tenor $tenorBulan bln).",
             "TRANSAKSI"
         )
     }
@@ -1001,7 +1012,8 @@ class PijarRepository(
             tanggalBayar = now,
             keterangan = keterangan,
             syncStatus = SyncStatus.PENDING_UPLOAD,
-            updatedAt = now
+            updatedAt = now,
+            jenisPinjaman = pinjaman.jenis.ifBlank { "Uang" }
         )
         db.angsuranDao().insert(entity)
 
@@ -1089,6 +1101,706 @@ class PijarRepository(
     suspend fun markAllNotificationsRead() = db.notificationDao().markAllRead()
     suspend fun clearNotifications() = db.notificationDao().clearAll()
     suspend fun clearSyncLogs() = db.syncLogDao().clearAll()
+
+    // --- User Dashboard Summary (local cache synced from MySQL) ---
+    fun observeUserDashboardSummary(uidKry: String): Flow<UserDashboardSummaryEntity?> =
+        db.userDashboardSummaryDao().observeByUser(uidKry)
+
+    suspend fun refreshUserDashboardSummary(uidKry: String): Result<UserDashboardSummaryEntity> {
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return Result.failure(IllegalArgumentException("User ID login belum tersedia."))
+        }
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Ringkasan dashboard hanya dimuat melalui koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+
+        var res = MySqlDatabaseClient.fetchUserDashboardSummary(
+            host = settings.activeHost,
+            port = targetPort,
+            database = settings.databaseName,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword,
+            uidKry = cleanUid
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.fetchUserDashboardSummary(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    database = settings.databaseName,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword,
+                    uidKry = cleanUid
+                )
+            }
+        }
+
+        return res.map { remote ->
+            val entity = UserDashboardSummaryEntity(
+                uidKry = remote.uidKry,
+                simpanan = remote.simpanan,
+                ambil = remote.ambil,
+                pinjam = remote.pinjam,
+                bayar = remote.bayar,
+                sisa = remote.sisa,
+                updatedAt = System.currentTimeMillis()
+            )
+            db.userDashboardSummaryDao().save(entity)
+            entity
+        }
+    }
+
+    // --- User Simpanan Master-Detail (local cache synced from MySQL) ---
+    val periodeKspFlow: Flow<List<PeriodeKspEntity>> = db.periodeKspDao().observeAll()
+
+    fun observeUserSimpananDetails(uidKry: String): Flow<List<SimpananDetailEntity>> =
+        db.simpananDetailDao().observeByUser(uidKry)
+
+    suspend fun refreshUserSimpananDetails(uidKry: String): Result<Int> {
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return Result.failure(IllegalArgumentException("User ID login belum tersedia."))
+        }
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Detail simpanan hanya dimuat melalui koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+
+        var res = MySqlDatabaseClient.fetchUserSimpananDetails(
+            host = settings.activeHost,
+            port = targetPort,
+            database = settings.databaseName,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword,
+            uidKry = cleanUid
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.fetchUserSimpananDetails(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    database = settings.databaseName,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword,
+                    uidKry = cleanUid
+                )
+            }
+        }
+
+        return res.map { bundle ->
+            if (bundle.periodes.isNotEmpty()) {
+                val periodeEntities = bundle.periodes.map { p ->
+                    PeriodeKspEntity(
+                        wk = p.wk,
+                        selesai = p.selesai,
+                        selesaiSort = p.selesaiSort
+                    )
+                }
+                db.periodeKspDao().replaceAll(periodeEntities)
+            }
+            val now = System.currentTimeMillis()
+            val entities = bundle.items.map { item ->
+                SimpananDetailEntity(
+                    uid = item.uid,
+                    uidKry = item.uidKry,
+                    wk = item.wk,
+                    tanggal = item.tanggal,
+                    tanggalSort = item.tanggalSort,
+                    bulan = item.bulan,
+                    tipeSimpanan = item.tipeSimpanan,
+                    tipe = item.tipe,
+                    uidSembako = item.uidSembako,
+                    nilaiSimpanan = item.nilaiSimpanan,
+                    periode = item.periode,
+                    inActivePeriode = item.inActivePeriode,
+                    updatedAt = now
+                )
+            }
+            db.simpananDetailDao().replaceForUser(cleanUid, entities)
+            entities.size
+        }
+    }
+
+    // --- User Pinjaman Master-Detail (local cache synced from MySQL) ---
+    fun observeUserPinjamanDetails(uidKry: String): Flow<List<PinjamanDetailEntity>> =
+        db.pinjamanDetailDao().observeByUser(uidKry)
+
+    suspend fun refreshUserPinjamanDetails(uidKry: String): Result<Int> {
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return Result.failure(IllegalArgumentException("User ID login belum tersedia."))
+        }
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Detail pinjaman hanya dimuat melalui koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+
+        var res = MySqlDatabaseClient.fetchUserPinjamanDetails(
+            host = settings.activeHost,
+            port = targetPort,
+            database = settings.databaseName,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword,
+            uidKry = cleanUid
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.fetchUserPinjamanDetails(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    database = settings.databaseName,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword,
+                    uidKry = cleanUid
+                )
+            }
+        }
+
+        return res.map { bundle ->
+            if (bundle.periodes.isNotEmpty()) {
+                val periodeEntities = bundle.periodes.map { p ->
+                    PeriodeKspEntity(
+                        wk = p.wk,
+                        selesai = p.selesai,
+                        selesaiSort = p.selesaiSort
+                    )
+                }
+                db.periodeKspDao().replaceAll(periodeEntities)
+            }
+            val now = System.currentTimeMillis()
+            val entities = bundle.items.map { item ->
+                PinjamanDetailEntity(
+                    uid = item.uid,
+                    uidKry = item.uidKry,
+                    tanggal = item.tanggal,
+                    tanggalSort = item.tanggalSort,
+                    bulan = item.bulan,
+                    paket = item.paket,
+                    tipe = item.tipe,
+                    termin = item.termin,
+                    totalPinjaman = item.totalPinjaman,
+                    totalSetoran = item.totalSetoran,
+                    status = item.status,
+                    periode = item.periode,
+                    updatedAt = now
+                )
+            }
+            db.pinjamanDetailDao().replaceForUser(cleanUid, entities)
+            entities.size
+        }
+    }
+
+    // --- User Angsuran Master-Detail (local cache synced from MySQL) ---
+    fun observeUserAngsuranDetails(uidKry: String): Flow<List<AngsuranDetailEntity>> =
+        db.angsuranDetailDao().observeByUser(uidKry)
+
+    suspend fun refreshUserAngsuranDetails(uidKry: String): Result<Int> {
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return Result.failure(IllegalArgumentException("User ID login belum tersedia."))
+        }
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Detail angsuran hanya dimuat melalui koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+
+        var res = MySqlDatabaseClient.fetchUserAngsuranDetails(
+            host = settings.activeHost,
+            port = targetPort,
+            database = settings.databaseName,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword,
+            uidKry = cleanUid
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.fetchUserAngsuranDetails(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    database = settings.databaseName,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword,
+                    uidKry = cleanUid
+                )
+            }
+        }
+
+        return res.map { bundle ->
+            if (bundle.periodes.isNotEmpty()) {
+                val periodeEntities = bundle.periodes.map { p ->
+                    PeriodeKspEntity(
+                        wk = p.wk,
+                        selesai = p.selesai,
+                        selesaiSort = p.selesaiSort
+                    )
+                }
+                db.periodeKspDao().replaceAll(periodeEntities)
+            }
+            val now = System.currentTimeMillis()
+            val entities = bundle.items.map { item ->
+                AngsuranDetailEntity(
+                    uid = item.uid,
+                    uidKry = item.uidKry,
+                    uidPinjaman = item.uidPinjaman,
+                    nilaiPinjaman = item.nilaiPinjaman,
+                    totalSetoranPinjaman = item.totalSetoranPinjaman,
+                    tanggal = item.tanggal,
+                    tanggalSort = item.tanggalSort,
+                    wk = item.wk,
+                    bulan = item.bulan,
+                    paket = item.paket,
+                    tipe = item.tipe,
+                    setoran = item.setoran,
+                    periode = item.periode,
+                    periodeWk = item.periodeWk,
+                    updatedAt = now
+                )
+            }
+            db.angsuranDetailDao().replaceForUser(cleanUid, entities)
+            entities.size
+        }
+    }
+
+    // --- User Pengambilan Master-Detail (local cache synced from MySQL) ---
+    fun observeUserPengambilanDetails(uidKry: String): Flow<List<PengambilanDetailEntity>> =
+        db.pengambilanDetailDao().observeByUser(uidKry)
+
+    suspend fun refreshUserPengambilanDetails(uidKry: String): Result<Int> {
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return Result.failure(IllegalArgumentException("User ID login belum tersedia."))
+        }
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Detail pengambilan hanya dimuat melalui koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+
+        var res = MySqlDatabaseClient.fetchUserPengambilanDetails(
+            host = settings.activeHost,
+            port = targetPort,
+            database = settings.databaseName,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword,
+            uidKry = cleanUid
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.fetchUserPengambilanDetails(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    database = settings.databaseName,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword,
+                    uidKry = cleanUid
+                )
+            }
+        }
+
+        return res.map { bundle ->
+            if (bundle.periodes.isNotEmpty()) {
+                val periodeEntities = bundle.periodes.map { p ->
+                    PeriodeKspEntity(
+                        wk = p.wk,
+                        selesai = p.selesai,
+                        selesaiSort = p.selesaiSort
+                    )
+                }
+                db.periodeKspDao().replaceAll(periodeEntities)
+            }
+            val now = System.currentTimeMillis()
+            val entities = bundle.items.map { item ->
+                PengambilanDetailEntity(
+                    uid = item.uid,
+                    uidKry = item.uidKry,
+                    tanggal = item.tanggal,
+                    tanggalSort = item.tanggalSort,
+                    bulan = item.bulan,
+                    uidSimpanan = item.uidSimpanan,
+                    tipeSimpanan = item.tipeSimpanan,
+                    tipe = item.tipe,
+                    nilaiAmbil = item.nilaiAmbil,
+                    periode = item.periode,
+                    updatedAt = now
+                )
+            }
+            db.pengambilanDetailDao().replaceForUser(cleanUid, entities)
+            entities.size
+        }
+    }
+
+    // --- User Profile & Password (login_app.mlebu + bddhrd joins) ---
+    fun observeUserProfile(userId: String): Flow<UserProfileEntity?> =
+        db.userProfileDao().observeByUserId(userId)
+
+    suspend fun refreshUserProfile(userId: String): Result<UserProfileEntity> {
+        val cleanUid = userId.trim()
+        if (cleanUid.isEmpty()) {
+            return Result.failure(IllegalArgumentException("User ID login belum tersedia."))
+        }
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Informasi user hanya dimuat melalui koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+        val loginTable = settings.loginEndpoint.trim().ifBlank { "login_app.mlebu" }
+
+        var res = MySqlDatabaseClient.fetchUserProfile(
+            host = settings.activeHost,
+            port = targetPort,
+            database = settings.databaseName,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword,
+            loginTable = loginTable,
+            userId = cleanUid
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.fetchUserProfile(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    database = settings.databaseName,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword,
+                    loginTable = loginTable,
+                    userId = cleanUid
+                )
+            }
+        }
+
+        return res.map { remote ->
+            val entity = UserProfileEntity(
+                userId = remote.userId,
+                userName = remote.userName,
+                nik = remote.nik,
+                nama = remote.nama,
+                departement = remote.departement,
+                divisi = remote.divisi,
+                jabatan = remote.jabatan,
+                anggotaKoperasi = remote.anggotaKoperasi,
+                updatedAt = System.currentTimeMillis()
+            )
+            db.userProfileDao().save(entity)
+            entity
+        }
+    }
+
+    suspend fun verifyCurrentPassword(userId: String, currentPassword: String): Result<Unit> {
+        val cleanUid = userId.trim()
+        if (cleanUid.isEmpty()) {
+            return Result.failure(IllegalArgumentException("User ID login belum tersedia."))
+        }
+        if (currentPassword.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Masukkan password lama terlebih dahulu."))
+        }
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Ganti password hanya tersedia pada koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+        val loginTable = settings.loginEndpoint.trim().ifBlank { "login_app.mlebu" }
+        val isLocalServer = settings.connectionMode == ConnectionMode.LOKAL
+
+        var res = MySqlDatabaseClient.verifyUserPassword(
+            host = settings.activeHost,
+            port = targetPort,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword,
+            loginTable = loginTable,
+            isLocalServer = isLocalServer,
+            userId = cleanUid,
+            currentPassword = currentPassword
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.verifyUserPassword(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword,
+                    loginTable = loginTable,
+                    isLocalServer = isLocalServer,
+                    userId = cleanUid,
+                    currentPassword = currentPassword
+                )
+            }
+        }
+        return res
+    }
+
+    suspend fun changePassword(
+        userId: String,
+        currentPassword: String,
+        newPassword: String
+    ): Result<Unit> {
+        val cleanUid = userId.trim()
+        if (cleanUid.isEmpty()) {
+            return Result.failure(IllegalArgumentException("User ID login belum tersedia."))
+        }
+        if (currentPassword.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Password lama wajib diisi."))
+        }
+        if (newPassword.length < 4) {
+            return Result.failure(IllegalArgumentException("Password baru minimal 4 karakter."))
+        }
+        val settings = preferences.getSettings()
+        if (!settings.isServerConfigured) {
+            return Result.failure(IllegalStateException("Alamat server belum diatur."))
+        }
+        if (settings.serverProtocol != ServerProtocol.MYSQL) {
+            return Result.failure(IllegalStateException("Ganti password hanya tersedia pada koneksi MySQL."))
+        }
+        if (!syncManager.isOnline()) {
+            return Result.failure(IllegalStateException("Tidak ada koneksi internet."))
+        }
+
+        ensureKnockTicketValid(settings).onFailure { return Result.failure(it) }
+
+        val targetPort = settings.activePort.toIntOrNull()
+            ?: if (settings.connectionMode == ConnectionMode.ONLINE) 12321 else 3307
+        val loginTable = settings.loginEndpoint.trim().ifBlank { "login_app.mlebu" }
+        val isLocalServer = settings.connectionMode == ConnectionMode.LOKAL
+
+        var res = MySqlDatabaseClient.updateUserPassword(
+            host = settings.activeHost,
+            port = targetPort,
+            dbUser = settings.dbUser,
+            dbPassword = settings.dbPassword,
+            loginTable = loginTable,
+            isLocalServer = isLocalServer,
+            userId = cleanUid,
+            currentPassword = currentPassword,
+            newPassword = newPassword
+        )
+
+        if (res.isFailure && settings.shouldKnockBeforeConnect &&
+            MySqlDatabaseClient.isConnectionError(res.exceptionOrNull())
+        ) {
+            val reknock = PortKnocker.knock(
+                host = settings.activeHost,
+                portsRaw = settings.knockPorts,
+                protocol = settings.knockProtocol,
+                delayMs = settings.knockDelayMs.toLong()
+            )
+            if (reknock.isSuccess) {
+                preferences.updateLastWanKnock(System.currentTimeMillis())
+                PortKnocker.waitForTcpConnection(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    maxAttempts = 3,
+                    retryDelayMs = 500L,
+                    timeoutMs = 3500
+                )
+                res = MySqlDatabaseClient.updateUserPassword(
+                    host = settings.activeHost,
+                    port = targetPort,
+                    dbUser = settings.dbUser,
+                    dbPassword = settings.dbPassword,
+                    loginTable = loginTable,
+                    isLocalServer = isLocalServer,
+                    userId = cleanUid,
+                    currentPassword = currentPassword,
+                    newPassword = newPassword
+                )
+            }
+        }
+        return res
+    }
 
     private suspend fun addNotification(title: String, message: String, category: String) {
         db.notificationDao().insert(

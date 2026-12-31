@@ -35,7 +35,7 @@ data class SimpananEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val karyawanId: Long,
     val namaKaryawan: String,
-    val jenis: String, // Pokok, Wajib, Sukarela
+    val jenis: String, // Pokok, Wajib, SHR (Hari Raya), Sukarela
     val nominal: Long,
     val tanggal: Long,
     val keterangan: String = "",
@@ -59,7 +59,8 @@ data class PinjamanEntity(
     val keterangan: String = "",
     val syncStatus: String = SyncStatus.PENDING_UPLOAD,
     val remoteId: String? = null,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val jenis: String = "Uang" // Uang, Toko, Sembako
 )
 
 @Entity(tableName = "angsuran")
@@ -74,7 +75,8 @@ data class AngsuranEntity(
     val keterangan: String = "",
     val syncStatus: String = SyncStatus.PENDING_UPLOAD,
     val remoteId: String? = null,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val jenisPinjaman: String = "Uang" // Uang, Toko, Sembako
 )
 
 @Entity(tableName = "pengambilan")
@@ -82,7 +84,7 @@ data class PengambilanEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val karyawanId: Long,
     val namaKaryawan: String,
-    val jenisSimpanan: String, // Sukarela, Wajib, Pokok
+    val jenisSimpanan: String, // Pokok, Wajib, SHR (Hari Raya), Sukarela
     val nominal: Long,
     val tanggal: Long,
     val keterangan: String = "",
@@ -121,7 +123,8 @@ data class UserSessionEntity(
     val token: String = "",
     val loginSource: String = "login_app.mlebu",
     val loggedInAt: Long = System.currentTimeMillis(),
-    val hasKspFullAccess: Boolean = true
+    val hasKspFullAccess: Boolean = true,
+    val userId: String = ""
 )
 
 @Entity(tableName = "news")
@@ -135,3 +138,104 @@ data class NewsEntity(
     val fetchedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "user_dashboard_summary")
+data class UserDashboardSummaryEntity(
+    @PrimaryKey val uidKry: String,
+    val simpanan: Long = 0L,
+    val ambil: Long = 0L,
+    val pinjam: Long = 0L,
+    val bayar: Long = 0L,
+    val sisa: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val saldoBersih: Long
+        get() = simpanan - ambil
+}
+
+@Entity(tableName = "simpanan_detail")
+data class SimpananDetailEntity(
+    @PrimaryKey val uid: String,
+    val uidKry: String,
+    val wk: String = "",
+    val tanggal: String = "",
+    val tanggalSort: Long = 0L,
+    val bulan: String = "",
+    val tipeSimpanan: Int = 0, // 0=POKOK, 1=WAJIB, 2=SHR, 3=SUKARELA, 4=SEMBAKO
+    val tipe: String = "",
+    val uidSembako: String = "",
+    val nilaiSimpanan: Long = 0L,
+    val periode: String = "", // a.ksp
+    val inActivePeriode: Boolean = true, // matches bddhrd.periode_ksp (a.ksp = b.wk)
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "periode_ksp")
+data class PeriodeKspEntity(
+    @PrimaryKey val wk: String,
+    val selesai: String = "",
+    val selesaiSort: Long = 0L
+)
+
+@Entity(tableName = "pinjaman_detail")
+data class PinjamanDetailEntity(
+    @PrimaryKey val uid: String,
+    val uidKry: String,
+    val tanggal: String = "",
+    val tanggalSort: Long = 0L,
+    val bulan: String = "",
+    val paket: Int = 0, // 0=UANG, 1=TOKO, 2=SEMBAKO
+    val tipe: String = "",
+    val termin: Int = 0,
+    val totalPinjaman: Long = 0L,
+    val totalSetoran: Long = 0L,
+    val status: String = "Belum",
+    val periode: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "angsuran_detail")
+data class AngsuranDetailEntity(
+    @PrimaryKey val uid: String,
+    val uidKry: String,
+    val uidPinjaman: String = "",
+    val nilaiPinjaman: Long = 0L,
+    val totalSetoranPinjaman: Long = 0L,
+    val tanggal: String = "",
+    val tanggalSort: Long = 0L,
+    val wk: String = "", // a.wik
+    val bulan: String = "",
+    val paket: Int = 0, // 0=UANG, 1=TOKO, 2=SEMBAKO
+    val tipe: String = "",
+    val setoran: Long = 0L,
+    val periode: String = "", // a.ksp
+    val periodeWk: String = "", // b.wk from periode_ksp join
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "pengambilan_detail")
+data class PengambilanDetailEntity(
+    @PrimaryKey val uid: String,
+    val uidKry: String,
+    val tanggal: String = "",
+    val tanggalSort: Long = 0L,
+    val bulan: String = "",
+    val uidSimpanan: String = "",
+    val tipeSimpanan: Int = 0, // 0=POKOK, 1=WAJIB, 2=SHR, 3=SUKARELA, 4=SEMBAKO
+    val tipe: String = "",
+    val nilaiAmbil: Long = 0L,
+    val periode: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "user_profile")
+data class UserProfileEntity(
+    @PrimaryKey val userId: String,
+    val userName: String = "",
+    val nik: String = "",
+    val nama: String = "",
+    val departement: String = "",
+    val divisi: String = "",
+    val jabatan: String = "",
+    val anggotaKoperasi: String = "TIDAK",
+    val updatedAt: Long = System.currentTimeMillis()
+)

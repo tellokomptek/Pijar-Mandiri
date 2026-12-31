@@ -284,3 +284,126 @@ interface NewsDao {
     }
 }
 
+@Dao
+interface UserDashboardSummaryDao {
+    @Query("SELECT * FROM user_dashboard_summary WHERE uidKry = :uidKry LIMIT 1")
+    fun observeByUser(uidKry: String): Flow<UserDashboardSummaryEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(entity: UserDashboardSummaryEntity)
+
+    @Query("DELETE FROM user_dashboard_summary")
+    suspend fun clearAll()
+}
+
+@Dao
+interface SimpananDetailDao {
+    @Query("SELECT * FROM simpanan_detail WHERE uidKry = :uidKry ORDER BY tipeSimpanan ASC, tanggalSort ASC, uid ASC")
+    fun observeByUser(uidKry: String): Flow<List<SimpananDetailEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<SimpananDetailEntity>)
+
+    @Query("DELETE FROM simpanan_detail WHERE uidKry = :uidKry")
+    suspend fun deleteByUser(uidKry: String)
+
+    @Transaction
+    suspend fun replaceForUser(uidKry: String, items: List<SimpananDetailEntity>) {
+        deleteByUser(uidKry)
+        if (items.isNotEmpty()) {
+            insertAll(items)
+        }
+    }
+}
+
+@Dao
+interface PeriodeKspDao {
+    @Query("SELECT * FROM periode_ksp ORDER BY wk DESC")
+    fun observeAll(): Flow<List<PeriodeKspEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<PeriodeKspEntity>)
+
+    @Query("DELETE FROM periode_ksp")
+    suspend fun clearAll()
+
+    @Transaction
+    suspend fun replaceAll(items: List<PeriodeKspEntity>) {
+        clearAll()
+        if (items.isNotEmpty()) {
+            insertAll(items)
+        }
+    }
+}
+
+@Dao
+interface PinjamanDetailDao {
+    @Query("SELECT * FROM pinjaman_detail WHERE uidKry = :uidKry ORDER BY paket ASC, tanggalSort ASC, uid ASC")
+    fun observeByUser(uidKry: String): Flow<List<PinjamanDetailEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<PinjamanDetailEntity>)
+
+    @Query("DELETE FROM pinjaman_detail WHERE uidKry = :uidKry")
+    suspend fun deleteByUser(uidKry: String)
+
+    @Transaction
+    suspend fun replaceForUser(uidKry: String, items: List<PinjamanDetailEntity>) {
+        deleteByUser(uidKry)
+        if (items.isNotEmpty()) {
+            insertAll(items)
+        }
+    }
+}
+
+@Dao
+interface AngsuranDetailDao {
+    @Query("SELECT * FROM angsuran_detail WHERE uidKry = :uidKry ORDER BY paket ASC, uidPinjaman ASC, tanggalSort ASC, uid ASC")
+    fun observeByUser(uidKry: String): Flow<List<AngsuranDetailEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<AngsuranDetailEntity>)
+
+    @Query("DELETE FROM angsuran_detail WHERE uidKry = :uidKry")
+    suspend fun deleteByUser(uidKry: String)
+
+    @Transaction
+    suspend fun replaceForUser(uidKry: String, items: List<AngsuranDetailEntity>) {
+        deleteByUser(uidKry)
+        if (items.isNotEmpty()) {
+            insertAll(items)
+        }
+    }
+}
+
+@Dao
+interface PengambilanDetailDao {
+    @Query("SELECT * FROM pengambilan_detail WHERE uidKry = :uidKry ORDER BY tipeSimpanan ASC, tanggalSort ASC, uid ASC")
+    fun observeByUser(uidKry: String): Flow<List<PengambilanDetailEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<PengambilanDetailEntity>)
+
+    @Query("DELETE FROM pengambilan_detail WHERE uidKry = :uidKry")
+    suspend fun deleteByUser(uidKry: String)
+
+    @Transaction
+    suspend fun replaceForUser(uidKry: String, items: List<PengambilanDetailEntity>) {
+        deleteByUser(uidKry)
+        if (items.isNotEmpty()) {
+            insertAll(items)
+        }
+    }
+}
+
+@Dao
+interface UserProfileDao {
+    @Query("SELECT * FROM user_profile WHERE userId = :userId LIMIT 1")
+    fun observeByUserId(userId: String): Flow<UserProfileEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(entity: UserProfileEntity)
+
+    @Query("DELETE FROM user_profile")
+    suspend fun clearAll()
+}

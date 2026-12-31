@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ConnectionSettings
+import com.example.data.local.UserDashboardSummaryEntity
 import com.example.data.repository.DashboardSummary
 import com.example.data.sync.SyncState
 import com.example.ui.DashboardModule
@@ -150,10 +151,19 @@ fun DashboardScreen(
     hasKspFullAccess: Boolean,
     onOpenModule: (DashboardModule) -> Unit,
     onSyncClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    userSummary: UserDashboardSummaryEntity? = null,
+    isRefreshingSummary: Boolean = false
 ) {
     val dashboardMenus = rememberDashboardMenus()
     val accents = PijarTheme.accents
+    val simpananTotal = userSummary?.simpanan ?: 0L
+    val ambilTotal = userSummary?.ambil ?: 0L
+    val pinjamTotal = userSummary?.pinjam ?: 0L
+    val bayarTotal = userSummary?.bayar ?: 0L
+    val sisaTotal = userSummary?.sisa ?: 0L
+    val saldoBersih = userSummary?.saldoBersih ?: 0L
+    val saldoAkhir = saldoBersih - sisaTotal
 
     Box(
         modifier = modifier
@@ -165,8 +175,8 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 720.dp),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header
             item {
@@ -196,106 +206,137 @@ fun DashboardScreen(
                 }
             }
 
-            // Highlight Financial Summary Banner
+            // Highlight Financial Summary Banner + Compact 2x2 Metric Mini Tiles
             item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(accents.heroStart, accents.heroEnd)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(accents.heroStart, accents.heroEnd)
+                                )
                             )
-                        )
-                        .padding(20.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Saldo Simpanan Bersih",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFD5F2E8)
-                            )
-                            Surface(
-                                color = Color.White.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(8.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${summary.activeEmployees} Karyawan",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = formatRupiah(summary.saldoSimpananBersih),
-                            style = MaterialTheme.typography.displaySmall,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Sisa Pinjaman",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFFDEBD3)
-                                )
-                                Text(
-                                    text = formatRupiah(summary.totalSisaPinjaman),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Total Angsuran",
+                                    text = "Saldo Akhir",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFFD5F2E8)
                                 )
-                                Text(
-                                    text = formatRupiah(summary.totalAngsuran),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                val badgeText = when {
+                                    userSummary != null -> "UID: ${userSummary.uidKry}"
+                                    isRefreshingSummary -> "Memuat..."
+                                    else -> null
+                                }
+                                if (badgeText != null) {
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(7.dp)
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = formatRupiah(saldoAkhir),
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    lineHeight = MaterialTheme.typography.headlineLarge.fontSize
+                                ),
+                                color = if (saldoAkhir < 0L) accents.negativeOnHero else Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            Spacer(modifier = Modifier.height(2.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Saldo Bersih",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFD5F2E8)
+                                    )
+                                    Text(
+                                        text = formatRupiah(saldoBersih),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (saldoBersih < 0L) accents.negativeOnHero else Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Sisa Pinjaman",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFFDEBD3)
+                                    )
+                                    Text(
+                                        text = formatRupiah(sisaTotal),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            // Secondary Metric Mini Tiles
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    MetricMiniTile(
-                        label = "Total Simpanan",
-                        value = formatRupiah(summary.totalSimpanan),
-                        accentColor = accents.sage,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricMiniTile(
-                        label = "Pengambilan",
-                        value = formatRupiah(summary.totalPengambilan),
-                        accentColor = accents.coral,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetricMiniTile(
+                            label = "Total Simpanan",
+                            value = formatRupiah(simpananTotal),
+                            accentColor = accents.sage,
+                            compact = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricMiniTile(
+                            label = "Total Pengambilan",
+                            value = formatRupiah(ambilTotal),
+                            accentColor = accents.coral,
+                            compact = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetricMiniTile(
+                            label = "Total Pinjaman",
+                            value = formatRupiah(pinjamTotal),
+                            accentColor = accents.gold,
+                            compact = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricMiniTile(
+                            label = "Total Angsuran",
+                            value = formatRupiah(bayarTotal),
+                            accentColor = accents.blue,
+                            compact = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -503,7 +544,8 @@ private fun DashboardScreenPreview() {
             syncState = PreviewFixtures.syncState,
             hasKspFullAccess = true,
             onOpenModule = {},
-            onSyncClick = {}
+            onSyncClick = {},
+            userSummary = PreviewFixtures.userDashboardSummary
         )
     }
 }
@@ -518,7 +560,8 @@ private fun DashboardScreenRestrictedPreview() {
             syncState = PreviewFixtures.syncState,
             hasKspFullAccess = false,
             onOpenModule = {},
-            onSyncClick = {}
+            onSyncClick = {},
+            userSummary = PreviewFixtures.userDashboardSummary
         )
     }
 }

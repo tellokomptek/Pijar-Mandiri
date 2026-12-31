@@ -73,6 +73,9 @@ val HeroGradientLightEnd = Color(0xFF084B3B)
 val HeroGradientDarkStart = Color(0xFF125A48)
 val HeroGradientDarkEnd = Color(0xFF0A3329)
 
+// Calm web-style muted red for negative balance on dark emerald hero banner
+val HeroNegativeMutedRed = Color(0xFFFDA8A6)
+
 // Adaptive Accent Tokens — Light Palette
 val AccentTealLight = Color(0xFF0B7A6F)
 val AccentGoldLight = Color(0xFFC9731D)

@@ -134,33 +134,68 @@ fun KaryawanScreen(
     val kspCount = remember(karyawanList) {
         karyawanList.count { it.anggotaKsp.equals("Ya", ignoreCase = true) }
     }
+    val nonKspCount = remember(karyawanList, kspCount) {
+        karyawanList.size - kspCount
+    }
+
+    val queryMatched = remember(karyawanList, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            karyawanList
+        } else {
+            karyawanList.filter { item ->
+                item.nik.contains(q, ignoreCase = true) ||
+                    item.nama.contains(q, ignoreCase = true) ||
+                    item.departemen.contains(q, ignoreCase = true) ||
+                    item.divisi.contains(q, ignoreCase = true) ||
+                    item.jabatan.contains(q, ignoreCase = true) ||
+                    item.tipe.contains(q, ignoreCase = true) ||
+                    item.statusHarian.contains(q, ignoreCase = true) ||
+                    item.anggotaKsp.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val kspFilterCounts = remember(queryMatched, selectedTipe) {
+        val scoped = if (selectedTipe == null) {
+            queryMatched
+        } else {
+            queryMatched.filter { it.tipe.equals(selectedTipe, ignoreCase = true) }
+        }
+        val ya = scoped.count { it.anggotaKsp.equals("Ya", ignoreCase = true) }
+        mapOf(
+            KspFilter.ALL to scoped.size,
+            KspFilter.YA to ya,
+            KspFilter.TIDAK to (scoped.size - ya)
+        )
+    }
+
+    val tipeFilterCounts = remember(queryMatched, kspFilter, availableTipes) {
+        val scoped = when (kspFilter) {
+            KspFilter.ALL -> queryMatched
+            KspFilter.YA -> queryMatched.filter { it.anggotaKsp.equals("Ya", ignoreCase = true) }
+            KspFilter.TIDAK -> queryMatched.filter { !it.anggotaKsp.equals("Ya", ignoreCase = true) }
+        }
+        availableTipes.associateWith { tipe ->
+            scoped.count { it.tipe.equals(tipe, ignoreCase = true) }
+        }
+    }
 
     val filteredAndSorted = remember(
-        karyawanList,
-        searchQuery,
+        queryMatched,
         kspFilter,
         selectedTipe,
         sortColumn,
         sortAscending
     ) {
-        val q = searchQuery.trim()
-        val filtered = karyawanList.filter { item ->
+        val filtered = queryMatched.filter { item ->
             val matchKsp = when (kspFilter) {
                 KspFilter.ALL -> true
                 KspFilter.YA -> item.anggotaKsp.equals("Ya", ignoreCase = true)
                 KspFilter.TIDAK -> !item.anggotaKsp.equals("Ya", ignoreCase = true)
             }
             val matchTipe = selectedTipe == null || item.tipe.equals(selectedTipe, ignoreCase = true)
-            val matchQuery = q.isEmpty() ||
-                item.nik.contains(q, ignoreCase = true) ||
-                item.nama.contains(q, ignoreCase = true) ||
-                item.departemen.contains(q, ignoreCase = true) ||
-                item.divisi.contains(q, ignoreCase = true) ||
-                item.jabatan.contains(q, ignoreCase = true) ||
-                item.tipe.contains(q, ignoreCase = true) ||
-                item.statusHarian.contains(q, ignoreCase = true) ||
-                item.anggotaKsp.contains(q, ignoreCase = true)
-            matchKsp && matchTipe && matchQuery
+            matchKsp && matchTipe
         }
 
         val col = sortColumn
@@ -211,7 +246,7 @@ fun KaryawanScreen(
         topBar = {
             PijarModuleTopBar(
                 title = "Karyawan",
-                subtitle = "${karyawanList.size} aktif • $kspCount anggota KSP",
+                subtitle = "Total aktif: ${karyawanList.size} • KSP: $kspCount • Non-KSP: $nonKspCount",
                 onBack = onBack,
                 actions = {
                     IconButton(
@@ -276,7 +311,7 @@ fun KaryawanScreen(
                     .testTag("karyawan_search_input")
             )
 
-            // Dynamic Filter Chips (KSP + Tipe)
+            // Dynamic Filter Chips (KSP + Tipe) with live total count per filter
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -284,10 +319,11 @@ fun KaryawanScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 items(KspFilter.entries) { filter ->
+                    val count = kspFilterCounts[filter] ?: 0
                     FilterChip(
                         selected = kspFilter == filter,
                         onClick = { kspFilter = filter },
-                        label = { Text(filter.label, maxLines = 1) },
+                        label = { Text("${filter.label} ($count)", maxLines = 1) },
                         shape = RoundedCornerShape(12.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -308,10 +344,11 @@ fun KaryawanScreen(
                     }
                     items(availableTipes) { tipe ->
                         val active = selectedTipe == tipe
+                        val count = tipeFilterCounts[tipe] ?: 0
                         FilterChip(
                             selected = active,
                             onClick = { selectedTipe = if (active) null else tipe },
-                            label = { Text(tipe, maxLines = 1) },
+                            label = { Text("$tipe ($count)", maxLines = 1) },
                             shape = RoundedCornerShape(12.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -330,11 +367,16 @@ fun KaryawanScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val activeFilterLabel = buildList {
+                    if (kspFilter != KspFilter.ALL) add(kspFilter.label)
+                    selectedTipe?.let { add(it) }
+                }.joinToString(" • ")
                 Text(
                     text = if (isLoading && karyawanList.isEmpty()) {
                         "Memuat dari bddhrd.karyawan..."
                     } else {
-                        "Menampilkan ${filteredAndSorted.size} dari ${karyawanList.size} data" +
+                        "Total: ${filteredAndSorted.size} dari ${karyawanList.size} aktif" +
+                            (if (activeFilterLabel.isNotEmpty()) " ($activeFilterLabel)" else "") +
                             (sortColumn?.let { " • Urut ${it.label}" } ?: "")
                     },
                     style = MaterialTheme.typography.labelMedium,

@@ -79,6 +79,19 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
     val newsList by viewModel.newsList.collectAsStateWithLifecycle()
     val isRefreshingNews by viewModel.isRefreshingNews.collectAsStateWithLifecycle()
     val isRefreshingKaryawan by viewModel.isRefreshingKaryawan.collectAsStateWithLifecycle()
+    val userDashboardSummary by viewModel.userDashboardSummary.collectAsStateWithLifecycle()
+    val isRefreshingDashboardSummary by viewModel.isRefreshingDashboardSummary.collectAsStateWithLifecycle()
+    val userSimpananDetails by viewModel.userSimpananDetails.collectAsStateWithLifecycle()
+    val isRefreshingSimpanan by viewModel.isRefreshingSimpanan.collectAsStateWithLifecycle()
+    val userPinjamanDetails by viewModel.userPinjamanDetails.collectAsStateWithLifecycle()
+    val isRefreshingPinjaman by viewModel.isRefreshingPinjaman.collectAsStateWithLifecycle()
+    val userAngsuranDetails by viewModel.userAngsuranDetails.collectAsStateWithLifecycle()
+    val isRefreshingAngsuran by viewModel.isRefreshingAngsuran.collectAsStateWithLifecycle()
+    val userPengambilanDetails by viewModel.userPengambilanDetails.collectAsStateWithLifecycle()
+    val isRefreshingPengambilan by viewModel.isRefreshingPengambilan.collectAsStateWithLifecycle()
+    val periodeKspList by viewModel.periodeKspList.collectAsStateWithLifecycle()
+    val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val isRefreshingUserProfile by viewModel.isRefreshingUserProfile.collectAsStateWithLifecycle()
     val simpananPokok by viewModel.simpananPokokTotal.collectAsStateWithLifecycle()
     val simpananWajib by viewModel.simpananWajibTotal.collectAsStateWithLifecycle()
     val simpananSukarela by viewModel.simpananSukarelaTotal.collectAsStateWithLifecycle()
@@ -116,9 +129,36 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
         }
     }
 
-    LaunchedEffect(activeModule, session?.authMode, settings.activeHost, settings.activePort) {
-        if (activeModule == DashboardModule.KARYAWAN && session?.authMode == "ONLINE" && settings.isServerConfigured) {
-            viewModel.refreshKaryawan(showFeedbackMessage = false)
+    LaunchedEffect(activeModule, session?.userId, session?.authMode, settings.activeHost, settings.activePort) {
+        if (session?.authMode == "ONLINE" && settings.isServerConfigured) {
+            if (activeModule == DashboardModule.KARYAWAN) {
+                viewModel.refreshKaryawan(showFeedbackMessage = false)
+            } else if (activeModule == DashboardModule.SIMPANAN && !session?.userId.isNullOrBlank()) {
+                viewModel.refreshUserSimpananDetails(showFeedbackMessage = false)
+            } else if (activeModule == DashboardModule.PINJAMAN && !session?.userId.isNullOrBlank()) {
+                viewModel.refreshUserPinjamanDetails(showFeedbackMessage = false)
+            } else if (activeModule == DashboardModule.ANGSURAN && !session?.userId.isNullOrBlank()) {
+                viewModel.refreshUserAngsuranDetails(showFeedbackMessage = false)
+            } else if (activeModule == DashboardModule.PENGAMBILAN && !session?.userId.isNullOrBlank()) {
+                viewModel.refreshUserPengambilanDetails(showFeedbackMessage = false)
+            }
+        }
+    }
+
+    LaunchedEffect(session?.userId, session?.authMode, selectedTab, settings.activeHost, settings.activePort) {
+        if (session?.authMode == "ONLINE" &&
+            !session?.userId.isNullOrBlank() &&
+            settings.isServerConfigured &&
+            (selectedTab == MainTab.DASHBOARD || userDashboardSummary == null)
+        ) {
+            viewModel.refreshUserDashboardSummary(showFeedbackMessage = false)
+        }
+        if (session?.authMode == "ONLINE" &&
+            !session?.userId.isNullOrBlank() &&
+            settings.isServerConfigured &&
+            (selectedTab == MainTab.ACCOUNT || userProfile == null)
+        ) {
+            viewModel.refreshUserProfile(showFeedbackMessage = false)
         }
     }
 
@@ -194,32 +234,31 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
                             onBack = { activeModule = null }
                         )
                         DashboardModule.SIMPANAN -> SimpananScreen(
-                            simpananList = simpananList,
-                            karyawanList = karyawanList,
-                            onSave = viewModel::saveSimpanan,
-                            onDelete = viewModel::deleteSimpanan,
+                            simpananDetails = userSimpananDetails,
+                            periodeList = periodeKspList,
+                            isLoading = isRefreshingSimpanan,
+                            onRefresh = { viewModel.refreshUserSimpananDetails(showFeedbackMessage = true) },
                             onBack = { activeModule = null }
                         )
                         DashboardModule.PINJAMAN -> PinjamanScreen(
-                            pinjamanList = pinjamanList,
-                            karyawanList = karyawanList,
-                            onSave = viewModel::savePinjaman,
-                            onDelete = viewModel::deletePinjaman,
+                            pinjamanDetails = userPinjamanDetails,
+                            periodeList = periodeKspList,
+                            isLoading = isRefreshingPinjaman,
+                            onRefresh = { viewModel.refreshUserPinjamanDetails(showFeedbackMessage = true) },
                             onBack = { activeModule = null }
                         )
                         DashboardModule.ANGSURAN -> AngsuranScreen(
-                            angsuranList = angsuranList,
-                            activePinjamanList = activePinjamanList,
-                            onSave = viewModel::saveAngsuran,
-                            onDelete = viewModel::deleteAngsuran,
+                            angsuranDetails = userAngsuranDetails,
+                            periodeList = periodeKspList,
+                            isLoading = isRefreshingAngsuran,
+                            onRefresh = { viewModel.refreshUserAngsuranDetails(showFeedbackMessage = true) },
                             onBack = { activeModule = null }
                         )
                         DashboardModule.PENGAMBILAN -> PengambilanScreen(
-                            pengambilanList = pengambilanList,
-                            karyawanList = karyawanList,
-                            getSaldoTersedia = viewModel::getSaldoTersedia,
-                            onSave = viewModel::savePengambilan,
-                            onDelete = viewModel::deletePengambilan,
+                            pengambilanDetails = userPengambilanDetails,
+                            periodeList = periodeKspList,
+                            isLoading = isRefreshingPengambilan,
+                            onRefresh = { viewModel.refreshUserPengambilanDetails(showFeedbackMessage = true) },
                             onBack = { activeModule = null }
                         )
                         DashboardModule.LAPORAN -> LaporanScreen(
@@ -288,6 +327,8 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
                                         settings = settings,
                                         syncState = syncState,
                                         hasKspFullAccess = fullAccess,
+                                        userSummary = userDashboardSummary,
+                                        isRefreshingSummary = isRefreshingDashboardSummary,
                                         onOpenModule = { module ->
                                             val restricted = module == DashboardModule.KARYAWAN ||
                                                 module == DashboardModule.LAPORAN ||
@@ -296,7 +337,10 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
                                                 activeModule = module
                                             }
                                         },
-                                        onSyncClick = viewModel::syncNow
+                                        onSyncClick = {
+                                            viewModel.syncNow()
+                                            viewModel.refreshUserDashboardSummary(showFeedbackMessage = false)
+                                        }
                                     )
                                 }
                                 MainTab.NOTIFICATION -> NotificationScreen(
@@ -308,9 +352,12 @@ fun PijarMandiriApp(viewModel: PijarViewModel) {
                                 MainTab.ACCOUNT -> AccountScreen(
                                     session = session,
                                     settings = settings,
-                                    pendingCount = summary.pendingSyncCount,
+                                    userProfile = userProfile,
+                                    isLoadingProfile = isRefreshingUserProfile,
+                                    onRefreshProfile = { viewModel.refreshUserProfile(showFeedbackMessage = true) },
+                                    onVerifyCurrentPassword = viewModel::verifyCurrentPassword,
+                                    onChangePassword = viewModel::changePassword,
                                     onSelectThemeMode = viewModel::setThemeMode,
-                                    onSyncNow = viewModel::syncNow,
                                     onLogout = viewModel::logout
                                 )
                             }

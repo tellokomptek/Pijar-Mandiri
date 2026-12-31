@@ -53,6 +53,112 @@ data class MySqlKaryawanFoto(
     val text: String
 )
 
+data class MySqlUserDashboardSummary(
+    val uidKry: String,
+    val simpanan: Long = 0L,
+    val ambil: Long = 0L,
+    val pinjam: Long = 0L,
+    val bayar: Long = 0L,
+    val sisa: Long = 0L
+)
+
+data class MySqlSimpananDetailItem(
+    val uid: String,
+    val uidKry: String,
+    val wk: String,
+    val tanggal: String,
+    val tanggalSort: Long,
+    val bulan: String,
+    val tipeSimpanan: Int,
+    val tipe: String,
+    val uidSembako: String,
+    val nilaiSimpanan: Long,
+    val periode: String,
+    val inActivePeriode: Boolean
+)
+
+data class MySqlPeriodeKspItem(
+    val wk: String,
+    val selesai: String,
+    val selesaiSort: Long
+)
+
+data class MySqlSimpananBundle(
+    val periodes: List<MySqlPeriodeKspItem>,
+    val items: List<MySqlSimpananDetailItem>
+)
+
+data class MySqlPinjamanDetailItem(
+    val uid: String,
+    val uidKry: String,
+    val tanggal: String,
+    val tanggalSort: Long,
+    val bulan: String,
+    val paket: Int,
+    val tipe: String,
+    val termin: Int,
+    val totalPinjaman: Long,
+    val totalSetoran: Long,
+    val status: String,
+    val periode: String
+)
+
+data class MySqlPinjamanBundle(
+    val periodes: List<MySqlPeriodeKspItem>,
+    val items: List<MySqlPinjamanDetailItem>
+)
+
+data class MySqlAngsuranDetailItem(
+    val uid: String,
+    val uidKry: String,
+    val uidPinjaman: String,
+    val nilaiPinjaman: Long,
+    val totalSetoranPinjaman: Long,
+    val tanggal: String,
+    val tanggalSort: Long,
+    val wk: String,
+    val bulan: String,
+    val paket: Int,
+    val tipe: String,
+    val setoran: Long,
+    val periode: String,
+    val periodeWk: String = ""
+)
+
+data class MySqlAngsuranBundle(
+    val periodes: List<MySqlPeriodeKspItem>,
+    val items: List<MySqlAngsuranDetailItem>
+)
+
+data class MySqlPengambilanDetailItem(
+    val uid: String,
+    val uidKry: String,
+    val tanggal: String,
+    val tanggalSort: Long,
+    val bulan: String,
+    val uidSimpanan: String,
+    val tipeSimpanan: Int,
+    val tipe: String,
+    val nilaiAmbil: Long,
+    val periode: String
+)
+
+data class MySqlPengambilanBundle(
+    val periodes: List<MySqlPeriodeKspItem>,
+    val items: List<MySqlPengambilanDetailItem>
+)
+
+data class MySqlUserProfile(
+    val userId: String,
+    val userName: String,
+    val nik: String,
+    val nama: String,
+    val departement: String,
+    val divisi: String,
+    val jabatan: String,
+    val anggotaKoperasi: String
+)
+
 data class MySqlSyncSummary(
     val syncedKaryawanIds: List<Long>,
     val syncedSimpananIds: List<Long>,
@@ -838,6 +944,1137 @@ object MySqlDatabaseClient {
             }
         } catch (e: Exception) {
             Result.failure(IllegalStateException("Gagal memuat foto: ${e.message ?: "Kesalahan SQL"}", e))
+        }
+    }
+
+    suspend fun fetchUserDashboardSummary(
+        host: String,
+        port: Int,
+        database: String,
+        dbUser: String,
+        dbPassword: String,
+        uidKry: String
+    ): Result<MySqlUserDashboardSummary> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User ID login kosong.")
+            )
+        }
+        val safeDb = database.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_]+$")) } ?: "bddhrd"
+        val sql = """
+            SELECT a.*
+            FROM (
+                SELECT a.uid_kry, CONVERT(0, UNSIGNED) AS paket, CONVERT('Simpanan', CHAR(20)) AS tipe, IFNULL(SUM(a.nilai), 0) AS Nilai
+                FROM `$safeDb`.`simpanan` a WHERE a.uid_kry = ?
+                UNION ALL
+                SELECT a.uid_kry, CONVERT(1, UNSIGNED) AS paket, CONVERT('Ambil', CHAR(20)) AS tipe, IFNULL(SUM(a.nilai_ambil), 0) AS TotAmbil
+                FROM `$safeDb`.`ambil_simpanan` a WHERE a.uid_kry = ?
+                UNION ALL
+                SELECT a.uid_kry, CONVERT(2, UNSIGNED) AS paket, CONVERT('Pinjam', CHAR(20)) AS tipe, IFNULL(SUM(IFNULL(a.nilai_pinjaman, 0)), 0) AS TotPinjaman
+                FROM `$safeDb`.`pinjaman` a WHERE a.uid_kry = ?
+                UNION ALL
+                SELECT a.uid_kry, CONVERT(3, UNSIGNED) AS paket, CONVERT('Bayar', CHAR(20)) AS tipe, IFNULL(SUM(IFNULL(a.total_setoran, 0)), 0) AS TotBayar
+                FROM `$safeDb`.`pinjaman` a WHERE a.uid_kry = ?
+                UNION ALL
+                SELECT a.uid_kry, CONVERT(4, UNSIGNED) AS paket, CONVERT('Sisa', CHAR(20)) AS tipe, IFNULL(SUM(IFNULL(a.nilai_pinjaman, 0)), 0) - IFNULL(SUM(IFNULL(a.total_setoran, 0)), 0) AS SisaBayar
+                FROM `$safeDb`.`pinjaman` a WHERE a.uid_kry = ?
+            ) a
+        """.trimIndent()
+
+        try {
+            openConnection(host, port, safeDb, dbUser, dbPassword).use { conn ->
+                conn.prepareStatement(sql).use { stmt ->
+                    for (idx in 1..5) {
+                        stmt.setString(idx, cleanUid)
+                    }
+                    stmt.executeQuery().use { rs ->
+                        var simpanan = 0L
+                        var ambil = 0L
+                        var pinjam = 0L
+                        var bayar = 0L
+                        var sisa = 0L
+
+                        while (rs.next()) {
+                            val paket = (rs.getObject(2) as? Number)?.toInt()
+                                ?: rs.getString(2)?.trim()?.toIntOrNull()
+                                ?: -1
+                            val rawValue = rs.getObject(4)
+                            val amount = when (rawValue) {
+                                null -> 0L
+                                is Number -> rawValue.toDouble().toLong()
+                                else -> rawValue.toString().trim().toDoubleOrNull()?.toLong() ?: 0L
+                            }
+                            when (paket) {
+                                0 -> simpanan = amount
+                                1 -> ambil = amount
+                                2 -> pinjam = amount
+                                3 -> bayar = amount
+                                4 -> sisa = amount
+                            }
+                        }
+                        Result.success(
+                            MySqlUserDashboardSummary(
+                                uidKry = cleanUid,
+                                simpanan = simpanan,
+                                ambil = ambil,
+                                pinjam = pinjam,
+                                bayar = bayar,
+                                sisa = sisa
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("doesn't exist", ignoreCase = true) ->
+                    "Tabel simpanan/pinjaman di $safeDb belum tersedia."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memuat ringkasan dashboard."
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat memuat ringkasan dashboard."
+                else -> "Gagal memuat ringkasan dashboard: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        }
+    }
+
+    suspend fun fetchUserSimpananDetails(
+        host: String,
+        port: Int,
+        database: String,
+        dbUser: String,
+        dbPassword: String,
+        uidKry: String
+    ): Result<MySqlSimpananBundle> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User ID login kosong.")
+            )
+        }
+        val safeDb = database.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_]+$")) } ?: "bddhrd"
+        val sql = """
+            SELECT a.uid, a.uid_kry, a.wk, a.tanggal, c.bulan, a.tipe_simpanan,
+                   a.uid_sembako, IFNULL(a.nilai_simpanan, 0) AS nilai_simpanan, a.ksp AS Periode,
+                   CASE a.tipe_simpanan
+                       WHEN 0 THEN 'POKOK'
+                       WHEN 1 THEN 'WAJIB'
+                       WHEN 2 THEN 'SHR'
+                       WHEN 3 THEN 'SUKARELA'
+                       WHEN 4 THEN 'SEMBAKO'
+                       ELSE 'LAINNYA'
+                   END AS tipe
+            FROM `$safeDb`.`simpanan` a
+            LEFT OUTER JOIN `$safeDb`.`tanggal` c ON c.tgl = a.tanggal
+            WHERE a.uid_kry = ?
+              AND (a.nilai_simpanan > 0 OR a.tipe_simpanan = 4)
+            ORDER BY a.tipe_simpanan, a.tanggal
+        """.trimIndent()
+
+        val displayDateFmt = SimpleDateFormat("dd MMM yy", Locale.forLanguageTag("id-ID"))
+        val parsePatterns = listOf(
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US),
+            SimpleDateFormat("yyyy-MM-dd", Locale.US),
+            SimpleDateFormat("dd-MM-yyyy", Locale.US),
+            SimpleDateFormat("dd/MM/yyyy", Locale.US)
+        )
+
+        fun toEndOfDayMillis(rawDate: Any?): Pair<String, Long> {
+            val date = when (rawDate) {
+                is java.util.Date -> rawDate
+                null -> return "" to 0L
+                else -> {
+                    val txt = rawDate.toString().trim().removeSuffix(".0")
+                    parsePatterns.firstNotNullOfOrNull { fmt ->
+                        runCatching { fmt.parse(txt) }.getOrNull()
+                    } ?: return txt to 0L
+                }
+            }
+            val cal = java.util.Calendar.getInstance().apply {
+                time = date
+                set(java.util.Calendar.HOUR_OF_DAY, 23)
+                set(java.util.Calendar.MINUTE, 59)
+                set(java.util.Calendar.SECOND, 59)
+                set(java.util.Calendar.MILLISECOND, 999)
+            }
+            return displayDateFmt.format(date) to cal.timeInMillis
+        }
+
+        try {
+            openConnection(host, port, safeDb, dbUser, dbPassword).use { conn ->
+                val periodes = runCatching {
+                    val list = mutableListOf<MySqlPeriodeKspItem>()
+                    conn.prepareStatement(
+                        "SELECT wk, selesai FROM `$safeDb`.`periode_ksp` ORDER BY wk DESC"
+                    ).use { ps ->
+                        ps.executeQuery().use { rs ->
+                            while (rs.next()) {
+                                val wk = rs.getString(1)?.trim().orEmpty()
+                                if (wk.isNotEmpty()) {
+                                    val (selesaiText, selesaiSort) = toEndOfDayMillis(rs.getObject(2))
+                                    list.add(
+                                        MySqlPeriodeKspItem(
+                                            wk = wk,
+                                            selesai = selesaiText,
+                                            selesaiSort = selesaiSort
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    list
+                }.getOrDefault(emptyList())
+
+                val activePeriode = periodes.firstOrNull()?.wk ?: "2026"
+
+                conn.prepareStatement(sql).use { stmt ->
+                    stmt.setString(1, cleanUid)
+                    stmt.executeQuery().use { rs ->
+                        val items = mutableListOf<MySqlSimpananDetailItem>()
+                        var rowIdx = 0
+                        while (rs.next()) {
+                            rowIdx++
+                            val uid = rs.getString(1)?.trim().orEmpty().ifBlank { "${cleanUid}_$rowIdx" }
+                            val rowUidKry = rs.getString(2)?.trim().orEmpty().ifBlank { cleanUid }
+                            val wk = rs.getString(3)?.trim().orEmpty()
+
+                            val rawDateObj = rs.getObject(4)
+                            var dateSort = 0L
+                            val dateDisplay = when (rawDateObj) {
+                                is java.util.Date -> {
+                                    dateSort = rawDateObj.time
+                                    displayDateFmt.format(rawDateObj)
+                                }
+                                null -> "-"
+                                else -> {
+                                    val txt = rawDateObj.toString().trim().removeSuffix(".0")
+                                    val parsed = parsePatterns.firstNotNullOfOrNull { fmt ->
+                                        runCatching { fmt.parse(txt) }.getOrNull()
+                                    }
+                                    if (parsed != null) {
+                                        dateSort = parsed.time
+                                        displayDateFmt.format(parsed)
+                                    } else {
+                                        txt.ifBlank { "-" }
+                                    }
+                                }
+                            }
+
+                            val bulan = rs.getString(5)?.trim().orEmpty()
+                            val tipeSimpanan = (rs.getObject(6) as? Number)?.toInt()
+                                ?: rs.getString(6)?.trim()?.toIntOrNull()
+                                ?: 0
+                            val uidSembako = rs.getString(7)?.trim().orEmpty()
+                            val rawNilai = rs.getObject(8)
+                            val nilai = when (rawNilai) {
+                                null -> 0L
+                                is Number -> rawNilai.toDouble().toLong()
+                                else -> rawNilai.toString().trim().toDoubleOrNull()?.toLong() ?: 0L
+                            }
+                            val periode = rs.getString(9)?.trim().orEmpty()
+                            val tipe = rs.getString(10)?.trim().orEmpty().ifBlank {
+                                when (tipeSimpanan) {
+                                    0 -> "POKOK"
+                                    1 -> "WAJIB"
+                                    2 -> "SHR"
+                                    3 -> "SUKARELA"
+                                    4 -> "SEMBAKO"
+                                    else -> "LAINNYA"
+                                }
+                            }
+                            val inActivePeriode = periode.isBlank() || periode == activePeriode
+
+                            items.add(
+                                MySqlSimpananDetailItem(
+                                    uid = uid,
+                                    uidKry = rowUidKry,
+                                    wk = wk,
+                                    tanggal = dateDisplay,
+                                    tanggalSort = dateSort,
+                                    bulan = bulan,
+                                    tipeSimpanan = tipeSimpanan,
+                                    tipe = tipe,
+                                    uidSembako = uidSembako,
+                                    nilaiSimpanan = nilai,
+                                    periode = periode,
+                                    inActivePeriode = inActivePeriode
+                                )
+                            )
+                        }
+                        Result.success(MySqlSimpananBundle(periodes = periodes, items = items))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("doesn't exist", ignoreCase = true) ->
+                    "Tabel simpanan/tanggal/periode_ksp di $safeDb belum tersedia."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memuat detail simpanan."
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat memuat detail simpanan."
+                else -> "Gagal memuat detail simpanan: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        }
+    }
+
+    suspend fun fetchUserPinjamanDetails(
+        host: String,
+        port: Int,
+        database: String,
+        dbUser: String,
+        dbPassword: String,
+        uidKry: String
+    ): Result<MySqlPinjamanBundle> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User ID login kosong.")
+            )
+        }
+        val safeDb = database.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_]+$")) } ?: "bddhrd"
+        val sql = """
+            SELECT a.uid, a.uid_kry, a.tanggal, c.bulan, a.paket,
+                   IFNULL(a.total_termin, 0) AS termin,
+                   IFNULL(a.nilai_pinjaman, 0) AS totalPinjaman,
+                   IFNULL(a.total_setoran, 0) AS totalSetoran,
+                   b.wk AS Periode,
+                   IF(IFNULL(a.nilai_pinjaman, 0) = IFNULL(a.total_setoran, 0), 'Lunas', 'Belum') AS Stt,
+                   CASE a.paket
+                       WHEN 0 THEN 'UANG'
+                       WHEN 1 THEN 'TOKO'
+                       WHEN 2 THEN 'SEMBAKO'
+                       ELSE 'LAINNYA'
+                   END AS tipe
+            FROM `$safeDb`.`pinjaman` a
+            LEFT OUTER JOIN `$safeDb`.`periode_ksp` b
+                ON DATE(a.tanggal) BETWEEN b.mulai AND b.selesai AND b.wk > 0
+            LEFT OUTER JOIN `$safeDb`.`tanggal` c ON c.tgl = a.tanggal
+            WHERE a.uid_kry = ?
+              AND a.nilai_pinjaman > 0
+              AND b.wk IS NOT NULL
+            ORDER BY a.paket, a.tanggal
+        """.trimIndent()
+
+        val displayDateFmt = SimpleDateFormat("dd MMM yy", Locale.forLanguageTag("id-ID"))
+        val parsePatterns = listOf(
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US),
+            SimpleDateFormat("yyyy-MM-dd", Locale.US),
+            SimpleDateFormat("dd-MM-yyyy", Locale.US),
+            SimpleDateFormat("dd/MM/yyyy", Locale.US)
+        )
+
+        fun toEndOfDayMillis(rawDate: Any?): Pair<String, Long> {
+            val date = when (rawDate) {
+                is java.util.Date -> rawDate
+                null -> return "" to 0L
+                else -> {
+                    val txt = rawDate.toString().trim().removeSuffix(".0")
+                    parsePatterns.firstNotNullOfOrNull { fmt ->
+                        runCatching { fmt.parse(txt) }.getOrNull()
+                    } ?: return txt to 0L
+                }
+            }
+            val cal = java.util.Calendar.getInstance().apply {
+                time = date
+                set(java.util.Calendar.HOUR_OF_DAY, 23)
+                set(java.util.Calendar.MINUTE, 59)
+                set(java.util.Calendar.SECOND, 59)
+                set(java.util.Calendar.MILLISECOND, 999)
+            }
+            return displayDateFmt.format(date) to cal.timeInMillis
+        }
+
+        try {
+            openConnection(host, port, safeDb, dbUser, dbPassword).use { conn ->
+                val periodes = runCatching {
+                    val list = mutableListOf<MySqlPeriodeKspItem>()
+                    conn.prepareStatement(
+                        "SELECT wk, selesai FROM `$safeDb`.`periode_ksp` WHERE wk > 0 ORDER BY wk DESC"
+                    ).use { ps ->
+                        ps.executeQuery().use { rs ->
+                            while (rs.next()) {
+                                val wk = rs.getString(1)?.trim().orEmpty()
+                                if (wk.isNotEmpty()) {
+                                    val (selesaiText, selesaiSort) = toEndOfDayMillis(rs.getObject(2))
+                                    list.add(
+                                        MySqlPeriodeKspItem(
+                                            wk = wk,
+                                            selesai = selesaiText,
+                                            selesaiSort = selesaiSort
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    list
+                }.getOrDefault(emptyList())
+
+                val activePeriode = periodes.firstOrNull()?.wk ?: ""
+
+                conn.prepareStatement(sql).use { stmt ->
+                    stmt.setString(1, cleanUid)
+                    stmt.executeQuery().use { rs ->
+                        val items = mutableListOf<MySqlPinjamanDetailItem>()
+                        var rowIdx = 0
+                        while (rs.next()) {
+                            rowIdx++
+                            val uid = rs.getString(1)?.trim().orEmpty().ifBlank { "${cleanUid}_p_$rowIdx" }
+                            val rowUidKry = rs.getString(2)?.trim().orEmpty().ifBlank { cleanUid }
+
+                            val rawDateObj = rs.getObject(3)
+                            var dateSort = 0L
+                            val dateDisplay = when (rawDateObj) {
+                                is java.util.Date -> {
+                                    dateSort = rawDateObj.time
+                                    displayDateFmt.format(rawDateObj)
+                                }
+                                null -> "-"
+                                else -> {
+                                    val txt = rawDateObj.toString().trim().removeSuffix(".0")
+                                    val parsed = parsePatterns.firstNotNullOfOrNull { fmt ->
+                                        runCatching { fmt.parse(txt) }.getOrNull()
+                                    }
+                                    if (parsed != null) {
+                                        dateSort = parsed.time
+                                        displayDateFmt.format(parsed)
+                                    } else {
+                                        txt.ifBlank { "-" }
+                                    }
+                                }
+                            }
+
+                            val bulan = rs.getString(4)?.trim().orEmpty()
+                            val paket = (rs.getObject(5) as? Number)?.toInt()
+                                ?: rs.getString(5)?.trim()?.toIntOrNull()
+                                ?: 0
+                            val termin = (rs.getObject(6) as? Number)?.toInt()
+                                ?: rs.getString(6)?.trim()?.toIntOrNull()
+                                ?: 0
+                            val rawPinjaman = rs.getObject(7)
+                            val totalPinjaman = when (rawPinjaman) {
+                                null -> 0L
+                                is Number -> rawPinjaman.toDouble().toLong()
+                                else -> rawPinjaman.toString().trim().toDoubleOrNull()?.toLong() ?: 0L
+                            }
+                            val rawSetoran = rs.getObject(8)
+                            val totalSetoran = when (rawSetoran) {
+                                null -> 0L
+                                is Number -> rawSetoran.toDouble().toLong()
+                                else -> rawSetoran.toString().trim().toDoubleOrNull()?.toLong() ?: 0L
+                            }
+                            val rawPeriode = rs.getObject(9)
+                            val rowPeriode = when (rawPeriode) {
+                                null -> ""
+                                is Number -> rawPeriode.toInt().toString()
+                                else -> rawPeriode.toString().trim().removeSuffix(".0")
+                            }
+                            val status = rs.getString(10)?.trim().orEmpty().ifBlank {
+                                if (totalPinjaman == totalSetoran) "Lunas" else "Belum"
+                            }
+                            val tipe = rs.getString(11)?.trim().orEmpty().ifBlank {
+                                when (paket) {
+                                    0 -> "UANG"
+                                    1 -> "TOKO"
+                                    2 -> "SEMBAKO"
+                                    else -> "LAINNYA"
+                                }
+                            }
+
+                            items.add(
+                                MySqlPinjamanDetailItem(
+                                    uid = uid,
+                                    uidKry = rowUidKry,
+                                    tanggal = dateDisplay,
+                                    tanggalSort = dateSort,
+                                    bulan = bulan,
+                                    paket = paket,
+                                    tipe = tipe,
+                                    termin = termin,
+                                    totalPinjaman = totalPinjaman,
+                                    totalSetoran = totalSetoran,
+                                    status = status,
+                                    periode = rowPeriode.ifBlank { activePeriode }
+                                )
+                            )
+                        }
+                        Result.success(MySqlPinjamanBundle(periodes = periodes, items = items))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("doesn't exist", ignoreCase = true) ->
+                    "Tabel pinjaman/tanggal/periode_ksp di $safeDb belum tersedia."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memuat detail pinjaman."
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat memuat detail pinjaman."
+                else -> "Gagal memuat detail pinjaman: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        }
+    }
+
+    suspend fun fetchUserAngsuranDetails(
+        host: String,
+        port: Int,
+        database: String,
+        dbUser: String,
+        dbPassword: String,
+        uidKry: String
+    ): Result<MySqlAngsuranBundle> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User ID login kosong.")
+            )
+        }
+        val safeDb = database.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_]+$")) } ?: "bddhrd"
+        val sql = """
+            SELECT a.uid, a.uid_kry, a.uid_pinjaman,
+                   IFNULL(d.nilai_pinjaman, 0) AS nilai_pinjaman,
+                   IFNULL(d.total_setoran, 0) AS total_setoran,
+                   a.tgl, a.wik, c.bulan, a.paket,
+                   IFNULL(a.setoran, 0) AS setoran,
+                   a.ksp AS Periode,
+                   b.wk AS PeriodeWk,
+                   CASE a.paket
+                       WHEN 0 THEN 'UANG'
+                       WHEN 1 THEN 'TOKO'
+                       WHEN 2 THEN 'SEMBAKO'
+                       ELSE 'LAINNYA'
+                   END AS tipe
+            FROM `$safeDb`.`angsuran` a
+            LEFT OUTER JOIN `$safeDb`.`periode_ksp` b
+                ON DATE(a.tgl) BETWEEN b.mulai AND b.selesai AND b.wk > 0
+            LEFT OUTER JOIN `$safeDb`.`tanggal` c ON c.tgl = a.tgl
+            LEFT OUTER JOIN `$safeDb`.`pinjaman` d ON d.uid = a.uid_pinjaman
+            WHERE a.uid_kry = ?
+              AND a.setoran > 0
+              AND b.wk IS NOT NULL
+            ORDER BY a.paket, d.uid, a.tgl
+        """.trimIndent()
+
+        val displayDateFmt = SimpleDateFormat("dd MMM yy", Locale.forLanguageTag("id-ID"))
+        val parsePatterns = listOf(
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US),
+            SimpleDateFormat("yyyy-MM-dd", Locale.US),
+            SimpleDateFormat("dd-MM-yyyy", Locale.US),
+            SimpleDateFormat("dd/MM/yyyy", Locale.US)
+        )
+
+        fun toEndOfDayMillis(rawDate: Any?): Pair<String, Long> {
+            val date = when (rawDate) {
+                is java.util.Date -> rawDate
+                null -> return "" to 0L
+                else -> {
+                    val txt = rawDate.toString().trim().removeSuffix(".0")
+                    parsePatterns.firstNotNullOfOrNull { fmt ->
+                        runCatching { fmt.parse(txt) }.getOrNull()
+                    } ?: return txt to 0L
+                }
+            }
+            val cal = java.util.Calendar.getInstance().apply {
+                time = date
+                set(java.util.Calendar.HOUR_OF_DAY, 23)
+                set(java.util.Calendar.MINUTE, 59)
+                set(java.util.Calendar.SECOND, 59)
+                set(java.util.Calendar.MILLISECOND, 999)
+            }
+            return displayDateFmt.format(date) to cal.timeInMillis
+        }
+
+        try {
+            openConnection(host, port, safeDb, dbUser, dbPassword).use { conn ->
+                val periodes = runCatching {
+                    val list = mutableListOf<MySqlPeriodeKspItem>()
+                    conn.prepareStatement(
+                        "SELECT wk, selesai FROM `$safeDb`.`periode_ksp` WHERE wk > 0 ORDER BY wk DESC"
+                    ).use { ps ->
+                        ps.executeQuery().use { rs ->
+                            while (rs.next()) {
+                                val wk = rs.getString(1)?.trim().orEmpty()
+                                if (wk.isNotEmpty()) {
+                                    val (selesaiText, selesaiSort) = toEndOfDayMillis(rs.getObject(2))
+                                    list.add(
+                                        MySqlPeriodeKspItem(
+                                            wk = wk,
+                                            selesai = selesaiText,
+                                            selesaiSort = selesaiSort
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    list
+                }.getOrDefault(emptyList())
+
+                val activePeriode = periodes.firstOrNull()?.wk ?: ""
+
+                conn.prepareStatement(sql).use { stmt ->
+                    stmt.setString(1, cleanUid)
+                    stmt.executeQuery().use { rs ->
+                        val items = mutableListOf<MySqlAngsuranDetailItem>()
+                        var rowIdx = 0
+                        while (rs.next()) {
+                            rowIdx++
+                            val uid = rs.getString(1)?.trim().orEmpty().ifBlank { "${cleanUid}_a_$rowIdx" }
+                            val rowUidKry = rs.getString(2)?.trim().orEmpty().ifBlank { cleanUid }
+                            val uidPinjaman = rs.getString(3)?.trim().orEmpty().ifBlank { "-" }
+
+                            val rawNilaiPinjaman = rs.getObject(4)
+                            val nilaiPinjaman = when (rawNilaiPinjaman) {
+                                null -> 0L
+                                is Number -> rawNilaiPinjaman.toDouble().toLong()
+                                else -> rawNilaiPinjaman.toString().trim().toDoubleOrNull()?.toLong() ?: 0L
+                            }
+                            val rawTotalSetoran = rs.getObject(5)
+                            val totalSetoran = when (rawTotalSetoran) {
+                                null -> 0L
+                                is Number -> rawTotalSetoran.toDouble().toLong()
+                                else -> rawTotalSetoran.toString().trim().toDoubleOrNull()?.toLong() ?: 0L
+                            }
+
+                            val rawDateObj = rs.getObject(6)
+                            var dateSort = 0L
+                            val dateDisplay = when (rawDateObj) {
+                                is java.util.Date -> {
+                                    dateSort = rawDateObj.time
+                                    displayDateFmt.format(rawDateObj)
+                                }
+                                null -> "-"
+                                else -> {
+                                    val txt = rawDateObj.toString().trim().removeSuffix(".0")
+                                    val parsed = parsePatterns.firstNotNullOfOrNull { fmt ->
+                                        runCatching { fmt.parse(txt) }.getOrNull()
+                                    }
+                                    if (parsed != null) {
+                                        dateSort = parsed.time
+                                        displayDateFmt.format(parsed)
+                                    } else {
+                                        txt.ifBlank { "-" }
+                                    }
+                                }
+                            }
+
+                            val wk = rs.getString(7)?.trim().orEmpty()
+                            val bulan = rs.getString(8)?.trim().orEmpty()
+                            val paket = (rs.getObject(9) as? Number)?.toInt()
+                                ?: rs.getString(9)?.trim()?.toIntOrNull()
+                                ?: 0
+                            val rawSetoran = rs.getObject(10)
+                            val setoran = when (rawSetoran) {
+                                null -> 0L
+                                is Number -> rawSetoran.toDouble().toLong()
+                                else -> rawSetoran.toString().trim().toDoubleOrNull()?.toLong() ?: 0L
+                            }
+                            val rawPeriode = rs.getObject(11)
+                            val rowPeriode = when (rawPeriode) {
+                                null -> ""
+                                is Number -> rawPeriode.toInt().toString()
+                                else -> rawPeriode.toString().trim().removeSuffix(".0")
+                            }
+                            val rawPeriodeWk = rs.getObject(12)
+                            val rowPeriodeWk = when (rawPeriodeWk) {
+                                null -> ""
+                                is Number -> rawPeriodeWk.toInt().toString()
+                                else -> rawPeriodeWk.toString().trim().removeSuffix(".0")
+                            }
+                            val tipe = rs.getString(13)?.trim().orEmpty().ifBlank {
+                                when (paket) {
+                                    0 -> "UANG"
+                                    1 -> "TOKO"
+                                    2 -> "SEMBAKO"
+                                    else -> "LAINNYA"
+                                }
+                            }
+
+                            items.add(
+                                MySqlAngsuranDetailItem(
+                                    uid = uid,
+                                    uidKry = rowUidKry,
+                                    uidPinjaman = uidPinjaman,
+                                    nilaiPinjaman = nilaiPinjaman,
+                                    totalSetoranPinjaman = totalSetoran,
+                                    tanggal = dateDisplay,
+                                    tanggalSort = dateSort,
+                                    wk = wk,
+                                    bulan = bulan,
+                                    paket = paket,
+                                    tipe = tipe,
+                                    setoran = setoran,
+                                    periode = rowPeriode.ifBlank { activePeriode },
+                                    periodeWk = rowPeriodeWk
+                                )
+                            )
+                        }
+                        Result.success(MySqlAngsuranBundle(periodes = periodes, items = items))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("doesn't exist", ignoreCase = true) ->
+                    "Tabel angsuran/pinjaman/tanggal/periode_ksp di $safeDb belum tersedia."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memuat detail angsuran."
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat memuat detail angsuran."
+                else -> "Gagal memuat detail angsuran: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        }
+    }
+
+    suspend fun fetchUserPengambilanDetails(
+        host: String,
+        port: Int,
+        database: String,
+        dbUser: String,
+        dbPassword: String,
+        uidKry: String
+    ): Result<MySqlPengambilanBundle> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val cleanUid = uidKry.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User ID login kosong.")
+            )
+        }
+        val safeDb = database.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_]+$")) } ?: "bddhrd"
+        val sql = """
+            SELECT a.uid, a.uid_kry, a.tgl, c.bulan, a.uid_simpanan, a.tipe_simpanan,
+                   IFNULL(a.nilai_ambil, 0) AS total,
+                   b.wk AS Periode,
+                   CASE a.tipe_simpanan
+                       WHEN 0 THEN 'POKOK'
+                       WHEN 1 THEN 'WAJIB'
+                       WHEN 2 THEN 'SHR'
+                       WHEN 3 THEN 'SUKARELA'
+                       WHEN 4 THEN 'SEMBAKO'
+                       ELSE 'LAINNYA'
+                   END AS tipe
+            FROM `$safeDb`.`ambil_simpanan` a
+            LEFT OUTER JOIN `$safeDb`.`periode_ksp` b
+                ON DATE(a.tgl) BETWEEN b.mulai AND b.selesai AND b.wk > 0
+            LEFT OUTER JOIN `$safeDb`.`tanggal` c ON c.tgl = a.tgl
+            WHERE a.uid_kry = ?
+              AND a.nilai_ambil > 0
+              AND b.wk IS NOT NULL
+            ORDER BY a.tipe_simpanan, a.tgl
+        """.trimIndent()
+
+        val displayDateFmt = SimpleDateFormat("dd MMM yy", Locale.forLanguageTag("id-ID"))
+        val parsePatterns = listOf(
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US),
+            SimpleDateFormat("yyyy-MM-dd", Locale.US),
+            SimpleDateFormat("dd-MM-yyyy", Locale.US),
+            SimpleDateFormat("dd/MM/yyyy", Locale.US)
+        )
+
+        fun toEndOfDayMillis(rawDate: Any?): Pair<String, Long> {
+            val date = when (rawDate) {
+                is java.util.Date -> rawDate
+                null -> return "" to 0L
+                else -> {
+                    val txt = rawDate.toString().trim().removeSuffix(".0")
+                    parsePatterns.firstNotNullOfOrNull { fmt ->
+                        runCatching { fmt.parse(txt) }.getOrNull()
+                    } ?: return txt to 0L
+                }
+            }
+            val cal = java.util.Calendar.getInstance().apply {
+                time = date
+                set(java.util.Calendar.HOUR_OF_DAY, 23)
+                set(java.util.Calendar.MINUTE, 59)
+                set(java.util.Calendar.SECOND, 59)
+                set(java.util.Calendar.MILLISECOND, 999)
+            }
+            return displayDateFmt.format(date) to cal.timeInMillis
+        }
+
+        try {
+            openConnection(host, port, safeDb, dbUser, dbPassword).use { conn ->
+                val periodes = runCatching {
+                    val list = mutableListOf<MySqlPeriodeKspItem>()
+                    conn.prepareStatement(
+                        "SELECT wk, selesai FROM `$safeDb`.`periode_ksp` WHERE wk > 0 ORDER BY wk DESC"
+                    ).use { ps ->
+                        ps.executeQuery().use { rs ->
+                            while (rs.next()) {
+                                val wk = rs.getString(1)?.trim().orEmpty()
+                                if (wk.isNotEmpty()) {
+                                    val (selesaiText, selesaiSort) = toEndOfDayMillis(rs.getObject(2))
+                                    list.add(
+                                        MySqlPeriodeKspItem(
+                                            wk = wk,
+                                            selesai = selesaiText,
+                                            selesaiSort = selesaiSort
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    list
+                }.getOrDefault(emptyList())
+
+                val activePeriode = periodes.firstOrNull()?.wk ?: ""
+
+                conn.prepareStatement(sql).use { stmt ->
+                    stmt.setString(1, cleanUid)
+                    stmt.executeQuery().use { rs ->
+                        val items = mutableListOf<MySqlPengambilanDetailItem>()
+                        var rowIdx = 0
+                        while (rs.next()) {
+                            rowIdx++
+                            val uid = rs.getString(1)?.trim().orEmpty().ifBlank { "${cleanUid}_t_$rowIdx" }
+                            val rowUidKry = rs.getString(2)?.trim().orEmpty().ifBlank { cleanUid }
+
+                            val rawDateObj = rs.getObject(3)
+                            var dateSort = 0L
+                            val dateDisplay = when (rawDateObj) {
+                                is java.util.Date -> {
+                                    dateSort = rawDateObj.time
+                                    displayDateFmt.format(rawDateObj)
+                                }
+                                null -> "-"
+                                else -> {
+                                    val txt = rawDateObj.toString().trim().removeSuffix(".0")
+                                    val parsed = parsePatterns.firstNotNullOfOrNull { fmt ->
+                                        runCatching { fmt.parse(txt) }.getOrNull()
+                                    }
+                                    if (parsed != null) {
+                                        dateSort = parsed.time
+                                        displayDateFmt.format(parsed)
+                                    } else {
+                                        txt.ifBlank { "-" }
+                                    }
+                                }
+                            }
+
+                            val bulan = rs.getString(4)?.trim().orEmpty()
+                            val uidSimpanan = rs.getString(5)?.trim().orEmpty()
+                            val tipeSimpanan = (rs.getObject(6) as? Number)?.toInt()
+                                ?: rs.getString(6)?.trim()?.toIntOrNull()
+                                ?: 0
+                            val rawNilai = rs.getObject(7)
+                            val nilaiAmbil = when (rawNilai) {
+                                null -> 0L
+                                is Number -> rawNilai.toDouble().toLong()
+                                else -> rawNilai.toString().trim().toDoubleOrNull()?.toLong() ?: 0L
+                            }
+                            val rawPeriode = rs.getObject(8)
+                            val rowPeriode = when (rawPeriode) {
+                                null -> ""
+                                is Number -> rawPeriode.toInt().toString()
+                                else -> rawPeriode.toString().trim().removeSuffix(".0")
+                            }
+                            val tipe = rs.getString(9)?.trim().orEmpty().ifBlank {
+                                when (tipeSimpanan) {
+                                    0 -> "POKOK"
+                                    1 -> "WAJIB"
+                                    2 -> "SHR"
+                                    3 -> "SUKARELA"
+                                    4 -> "SEMBAKO"
+                                    else -> "LAINNYA"
+                                }
+                            }
+
+                            items.add(
+                                MySqlPengambilanDetailItem(
+                                    uid = uid,
+                                    uidKry = rowUidKry,
+                                    tanggal = dateDisplay,
+                                    tanggalSort = dateSort,
+                                    bulan = bulan,
+                                    uidSimpanan = uidSimpanan,
+                                    tipeSimpanan = tipeSimpanan,
+                                    tipe = tipe,
+                                    nilaiAmbil = nilaiAmbil,
+                                    periode = rowPeriode
+                                )
+                            )
+                        }
+                        Result.success(MySqlPengambilanBundle(periodes = periodes, items = items))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("doesn't exist", ignoreCase = true) ->
+                    "Tabel ambil_simpanan/periode_ksp/tanggal di $safeDb belum tersedia."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memuat detail pengambilan."
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat memuat detail pengambilan."
+                else -> "Gagal memuat detail pengambilan: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        }
+    }
+
+    private fun passwordExpr(useMysql8Hash: Boolean): String {
+        return if (useMysql8Hash) {
+            "concat('*', upper(sha1(unhex(sha1(?)))))"
+        } else {
+            "password(?)"
+        }
+    }
+
+    private fun isPasswordFuncUnsupported(sqlEx: Exception, isLocalServer: Boolean): Boolean {
+        val errText = sqlEx.message.orEmpty()
+        return !isLocalServer && (
+            errText.contains("password", ignoreCase = true) &&
+                (errText.contains("syntax", ignoreCase = true) ||
+                    errText.contains("does not exist", ignoreCase = true) ||
+                    errText.contains("FUNCTION", ignoreCase = true))
+            )
+    }
+
+    suspend fun fetchUserProfile(
+        host: String,
+        port: Int,
+        database: String,
+        dbUser: String,
+        dbPassword: String,
+        loginTable: String,
+        userId: String
+    ): Result<MySqlUserProfile> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val cleanUid = userId.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User ID login kosong.")
+            )
+        }
+        val safeTable = try {
+            formatSqlIdentifier(loginTable)
+        } catch (e: Exception) {
+            return@withContext Result.failure(e)
+        }
+        val safeDb = database.trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_]+$")) } ?: "bddhrd"
+        val sql = """
+            SELECT a.user_id, a.user_name, b.nomer AS NIK, b.nama,
+                   d.dept AS departement, c.dvs AS divisi, e.jobs AS Jabatan,
+                   IF(b.anggota_ksp = 1, 'YA', 'TIDAK') AS Anggota
+            FROM $safeTable a
+            LEFT OUTER JOIN `$safeDb`.`karyawan` b ON b.uid = a.user_id
+            LEFT OUTER JOIN `$safeDb`.`divisi` c ON c.uid_div = b.uid_dvs
+            LEFT OUTER JOIN `$safeDb`.`departement` d ON d.uid = c.uid_dpt
+            LEFT OUTER JOIN `$safeDb`.`jobtitle` e ON e.uid = b.uid_job
+            WHERE a.user_id = ?
+            LIMIT 1
+        """.trimIndent()
+
+        try {
+            openConnection(host, port, "login_app", dbUser, dbPassword).use { conn ->
+                conn.prepareStatement(sql).use { stmt ->
+                    stmt.setString(1, cleanUid)
+                    stmt.executeQuery().use { rs ->
+                        if (!rs.next()) {
+                            return@withContext Result.failure(
+                                IllegalStateException("Data akun tidak ditemukan di server.")
+                            )
+                        }
+                        Result.success(
+                            MySqlUserProfile(
+                                userId = rs.getString("user_id")?.trim().orEmpty().ifBlank { cleanUid },
+                                userName = rs.getString("user_name")?.trim().orEmpty(),
+                                nik = rs.getString("NIK")?.trim().orEmpty(),
+                                nama = rs.getString("nama")?.trim().orEmpty(),
+                                departement = rs.getString("departement")?.trim().orEmpty(),
+                                divisi = rs.getString("divisi")?.trim().orEmpty(),
+                                jabatan = rs.getString("Jabatan")?.trim().orEmpty(),
+                                anggotaKoperasi = rs.getString("Anggota")?.trim().orEmpty().ifBlank { "TIDAK" }
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("doesn't exist", ignoreCase = true) ->
+                    "Tabel profil user di server belum tersedia."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memuat profil user."
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat memuat profil user."
+                else -> "Gagal memuat informasi user: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        }
+    }
+
+    suspend fun verifyUserPassword(
+        host: String,
+        port: Int,
+        dbUser: String,
+        dbPassword: String,
+        loginTable: String,
+        isLocalServer: Boolean,
+        userId: String,
+        currentPassword: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val cleanUid = userId.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("User ID login kosong."))
+        }
+        val safeTable = try {
+            formatSqlIdentifier(loginTable)
+        } catch (e: Exception) {
+            return@withContext Result.failure(e)
+        }
+
+        fun runVerify(conn: Connection, useMysql8Hash: Boolean): Boolean {
+            val sql = "SELECT user_id FROM $safeTable WHERE user_id = ? AND passwd = ${passwordExpr(useMysql8Hash)} LIMIT 1"
+            return conn.prepareStatement(sql).use { stmt ->
+                stmt.setString(1, cleanUid)
+                stmt.setString(2, currentPassword)
+                stmt.executeQuery().use { rs -> rs.next() }
+            }
+        }
+
+        try {
+            openConnection(host, port, "login_app", dbUser, dbPassword).use { conn ->
+                val matched = try {
+                    runVerify(conn, useMysql8Hash = isLocalServer)
+                } catch (sqlEx: Exception) {
+                    if (isPasswordFuncUnsupported(sqlEx, isLocalServer)) {
+                        runVerify(conn, useMysql8Hash = true)
+                    } else {
+                        throw sqlEx
+                    }
+                }
+                if (matched) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalArgumentException("Password lama tidak sesuai."))
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat memeriksa password lama."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memeriksa password."
+                else -> "Gagal memeriksa password lama: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        }
+    }
+
+    suspend fun updateUserPassword(
+        host: String,
+        port: Int,
+        dbUser: String,
+        dbPassword: String,
+        loginTable: String,
+        isLocalServer: Boolean,
+        userId: String,
+        currentPassword: String,
+        newPassword: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (dbUser.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("User Database MySQL belum diisi di Koneksi Server.")
+            )
+        }
+        val cleanUid = userId.trim()
+        if (cleanUid.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("User ID login kosong."))
+        }
+        val safeTable = try {
+            formatSqlIdentifier(loginTable)
+        } catch (e: Exception) {
+            return@withContext Result.failure(e)
+        }
+
+        fun runUpdate(conn: Connection, useMysql8Hash: Boolean): Int {
+            val expr = passwordExpr(useMysql8Hash)
+            val sql = "UPDATE $safeTable SET passwd = $expr WHERE user_id = ? AND passwd = $expr"
+            return conn.prepareStatement(sql).use { stmt ->
+                stmt.setString(1, newPassword)
+                stmt.setString(2, cleanUid)
+                stmt.setString(3, currentPassword)
+                stmt.executeUpdate()
+            }
+        }
+
+        try {
+            openConnection(host, port, "login_app", dbUser, dbPassword).use { conn ->
+                val updated = try {
+                    runUpdate(conn, useMysql8Hash = isLocalServer)
+                } catch (sqlEx: Exception) {
+                    if (isPasswordFuncUnsupported(sqlEx, isLocalServer)) {
+                        runUpdate(conn, useMysql8Hash = true)
+                    } else {
+                        throw sqlEx
+                    }
+                }
+                if (updated > 0) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalArgumentException("Password lama tidak sesuai atau akun tidak ditemukan."))
+                }
+            }
+        } catch (e: Exception) {
+            val rawMsg = e.message ?: "Kesalahan SQL"
+            val friendly = when {
+                rawMsg.contains("Communications link failure", ignoreCase = true) ->
+                    "Koneksi MySQL terputus saat mengganti password."
+                rawMsg.contains("Access denied", ignoreCase = true) ->
+                    "Akses MySQL ditolak saat memperbarui password."
+                else -> "Gagal mengganti password: $rawMsg"
+            }
+            Result.failure(IllegalStateException(friendly, e))
         }
     }
 }

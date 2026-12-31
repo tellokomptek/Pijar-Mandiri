@@ -3,25 +3,37 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AngsuranDetailEntity
 import com.example.data.local.AngsuranEntity
 import com.example.data.local.ConnectionSettings
 import com.example.data.local.KaryawanEntity
 import com.example.data.local.NewsEntity
 import com.example.data.local.NotificationEntity
+import com.example.data.local.PengambilanDetailEntity
 import com.example.data.local.PengambilanEntity
+import com.example.data.local.PeriodeKspEntity
+import com.example.data.local.PinjamanDetailEntity
 import com.example.data.local.PinjamanEntity
+import com.example.data.local.SimpananDetailEntity
 import com.example.data.local.SimpananEntity
 import com.example.data.local.SyncLogEntity
 import com.example.data.local.ThemeMode
+import com.example.data.local.UserDashboardSummaryEntity
+import com.example.data.local.UserProfileEntity
 import com.example.data.local.UserSessionEntity
 import com.example.data.repository.ConnectionFormData
 import com.example.data.repository.DashboardSummary
 import com.example.data.repository.PijarRepository
 import com.example.data.sync.SyncState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -52,6 +64,63 @@ class PijarViewModel(private val repository: PijarRepository) : ViewModel() {
 
     val dashboardSummary: StateFlow<DashboardSummary> = repository.dashboardSummaryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardSummary())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userDashboardSummary: StateFlow<UserDashboardSummaryEntity?> = session
+        .map { it?.userId.orEmpty().trim() }
+        .distinctUntilChanged()
+        .flatMapLatest { uid ->
+            if (uid.isBlank()) flowOf(null) else repository.observeUserDashboardSummary(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userSimpananDetails: StateFlow<List<SimpananDetailEntity>> = session
+        .map { it?.userId.orEmpty().trim() }
+        .distinctUntilChanged()
+        .flatMapLatest { uid ->
+            if (uid.isBlank()) flowOf(emptyList()) else repository.observeUserSimpananDetails(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userPinjamanDetails: StateFlow<List<PinjamanDetailEntity>> = session
+        .map { it?.userId.orEmpty().trim() }
+        .distinctUntilChanged()
+        .flatMapLatest { uid ->
+            if (uid.isBlank()) flowOf(emptyList()) else repository.observeUserPinjamanDetails(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userAngsuranDetails: StateFlow<List<AngsuranDetailEntity>> = session
+        .map { it?.userId.orEmpty().trim() }
+        .distinctUntilChanged()
+        .flatMapLatest { uid ->
+            if (uid.isBlank()) flowOf(emptyList()) else repository.observeUserAngsuranDetails(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userPengambilanDetails: StateFlow<List<PengambilanDetailEntity>> = session
+        .map { it?.userId.orEmpty().trim() }
+        .distinctUntilChanged()
+        .flatMapLatest { uid ->
+            if (uid.isBlank()) flowOf(emptyList()) else repository.observeUserPengambilanDetails(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val periodeKspList: StateFlow<List<PeriodeKspEntity>> = repository.periodeKspFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userProfile: StateFlow<UserProfileEntity?> = session
+        .map { it?.userId.orEmpty().trim() }
+        .distinctUntilChanged()
+        .flatMapLatest { uid ->
+            if (uid.isBlank()) flowOf(null) else repository.observeUserProfile(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val karyawanList: StateFlow<List<KaryawanEntity>> = repository.karyawanFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -103,6 +172,24 @@ class PijarViewModel(private val repository: PijarRepository) : ViewModel() {
 
     private val _isRefreshingKaryawan = MutableStateFlow(false)
     val isRefreshingKaryawan: StateFlow<Boolean> = _isRefreshingKaryawan.asStateFlow()
+
+    private val _isRefreshingDashboardSummary = MutableStateFlow(false)
+    val isRefreshingDashboardSummary: StateFlow<Boolean> = _isRefreshingDashboardSummary.asStateFlow()
+
+    private val _isRefreshingSimpanan = MutableStateFlow(false)
+    val isRefreshingSimpanan: StateFlow<Boolean> = _isRefreshingSimpanan.asStateFlow()
+
+    private val _isRefreshingPinjaman = MutableStateFlow(false)
+    val isRefreshingPinjaman: StateFlow<Boolean> = _isRefreshingPinjaman.asStateFlow()
+
+    private val _isRefreshingAngsuran = MutableStateFlow(false)
+    val isRefreshingAngsuran: StateFlow<Boolean> = _isRefreshingAngsuran.asStateFlow()
+
+    private val _isRefreshingPengambilan = MutableStateFlow(false)
+    val isRefreshingPengambilan: StateFlow<Boolean> = _isRefreshingPengambilan.asStateFlow()
+
+    private val _isRefreshingUserProfile = MutableStateFlow(false)
+    val isRefreshingUserProfile: StateFlow<Boolean> = _isRefreshingUserProfile.asStateFlow()
 
     private val _connectionTestStatus = MutableStateFlow<String?>(null)
     val connectionTestStatus: StateFlow<String?> = _connectionTestStatus.asStateFlow()
@@ -270,6 +357,140 @@ class PijarViewModel(private val repository: PijarRepository) : ViewModel() {
     suspend fun loadKaryawanFoto(karyawan: KaryawanEntity): Result<String> =
         repository.loadKaryawanFoto(karyawan)
 
+    fun refreshUserDashboardSummary(showFeedbackMessage: Boolean = false) {
+        if (_isRefreshingDashboardSummary.value) return
+        val uidKry = session.value?.userId?.trim().orEmpty()
+        if (uidKry.isEmpty()) return
+        viewModelScope.launch {
+            _isRefreshingDashboardSummary.value = true
+            val result = repository.refreshUserDashboardSummary(uidKry)
+            _isRefreshingDashboardSummary.value = false
+            result.onSuccess {
+                if (showFeedbackMessage) {
+                    showFeedback("Ringkasan dashboard berhasil diperbarui.")
+                }
+            }.onFailure { err ->
+                if (showFeedbackMessage) {
+                    showFeedback(err.message ?: "Gagal memperbarui ringkasan dashboard.", isError = true)
+                }
+            }
+        }
+    }
+
+    fun refreshUserSimpananDetails(showFeedbackMessage: Boolean = false) {
+        if (_isRefreshingSimpanan.value) return
+        val uidKry = session.value?.userId?.trim().orEmpty()
+        if (uidKry.isEmpty()) return
+        viewModelScope.launch {
+            _isRefreshingSimpanan.value = true
+            val result = repository.refreshUserSimpananDetails(uidKry)
+            _isRefreshingSimpanan.value = false
+            result.onSuccess { count ->
+                if (showFeedbackMessage) {
+                    showFeedback("$count rincian simpanan dimuat dari bddhrd.")
+                }
+            }.onFailure { err ->
+                if (showFeedbackMessage) {
+                    showFeedback(err.message ?: "Gagal memuat rincian simpanan.", isError = true)
+                }
+            }
+        }
+    }
+
+    fun refreshUserPinjamanDetails(showFeedbackMessage: Boolean = false) {
+        if (_isRefreshingPinjaman.value) return
+        val uidKry = session.value?.userId?.trim().orEmpty()
+        if (uidKry.isEmpty()) return
+        viewModelScope.launch {
+            _isRefreshingPinjaman.value = true
+            val result = repository.refreshUserPinjamanDetails(uidKry)
+            _isRefreshingPinjaman.value = false
+            result.onSuccess { count ->
+                if (showFeedbackMessage) {
+                    showFeedback("$count rincian pinjaman dimuat dari bddhrd.")
+                }
+            }.onFailure { err ->
+                if (showFeedbackMessage) {
+                    showFeedback(err.message ?: "Gagal memuat rincian pinjaman.", isError = true)
+                }
+            }
+        }
+    }
+
+    fun refreshUserAngsuranDetails(showFeedbackMessage: Boolean = false) {
+        if (_isRefreshingAngsuran.value) return
+        val uidKry = session.value?.userId?.trim().orEmpty()
+        if (uidKry.isEmpty()) return
+        viewModelScope.launch {
+            _isRefreshingAngsuran.value = true
+            val result = repository.refreshUserAngsuranDetails(uidKry)
+            _isRefreshingAngsuran.value = false
+            result.onSuccess { count ->
+                if (showFeedbackMessage) {
+                    showFeedback("$count rincian angsuran dimuat dari bddhrd.")
+                }
+            }.onFailure { err ->
+                if (showFeedbackMessage) {
+                    showFeedback(err.message ?: "Gagal memuat rincian angsuran.", isError = true)
+                }
+            }
+        }
+    }
+
+    fun refreshUserPengambilanDetails(showFeedbackMessage: Boolean = false) {
+        if (_isRefreshingPengambilan.value) return
+        val uidKry = session.value?.userId?.trim().orEmpty()
+        if (uidKry.isEmpty()) return
+        viewModelScope.launch {
+            _isRefreshingPengambilan.value = true
+            val result = repository.refreshUserPengambilanDetails(uidKry)
+            _isRefreshingPengambilan.value = false
+            result.onSuccess { count ->
+                if (showFeedbackMessage) {
+                    showFeedback("$count rincian pengambilan dimuat dari bddhrd.")
+                }
+            }.onFailure { err ->
+                if (showFeedbackMessage) {
+                    showFeedback(err.message ?: "Gagal memuat rincian pengambilan.", isError = true)
+                }
+            }
+        }
+    }
+
+    fun refreshUserProfile(showFeedbackMessage: Boolean = false) {
+        if (_isRefreshingUserProfile.value) return
+        val uid = session.value?.userId?.trim().orEmpty()
+        if (uid.isEmpty()) return
+        viewModelScope.launch {
+            _isRefreshingUserProfile.value = true
+            val result = repository.refreshUserProfile(uid)
+            _isRefreshingUserProfile.value = false
+            result.onSuccess {
+                if (showFeedbackMessage) {
+                    showFeedback("Informasi user berhasil diperbarui.")
+                }
+            }.onFailure { err ->
+                if (showFeedbackMessage) {
+                    showFeedback(err.message ?: "Gagal memuat informasi user.", isError = true)
+                }
+            }
+        }
+    }
+
+    suspend fun verifyCurrentPassword(currentPassword: String): Result<Unit> {
+        val uid = session.value?.userId?.trim().orEmpty()
+        return repository.verifyCurrentPassword(uid, currentPassword)
+    }
+
+    suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> {
+        val uid = session.value?.userId?.trim().orEmpty()
+        val result = repository.changePassword(uid, currentPassword, newPassword)
+        result.onSuccess {
+            showFeedback("Password berhasil diperbarui.")
+        }
+        return result
+    }
+
     // --- Karyawan ---
     fun saveKaryawan(entity: KaryawanEntity) {
         viewModelScope.launch {
@@ -306,11 +527,12 @@ class PijarViewModel(private val repository: PijarRepository) : ViewModel() {
         nominalPokok: Long,
         bungaPersen: Double,
         tenorBulan: Int,
-        keterangan: String
+        keterangan: String,
+        jenis: String = "Uang"
     ) {
         viewModelScope.launch {
-            repository.savePinjaman(karyawan, nominalPokok, bungaPersen, tenorBulan, keterangan)
-            showFeedback("Pinjaman untuk ${karyawan.nama} disimpan.")
+            repository.savePinjaman(karyawan, nominalPokok, bungaPersen, tenorBulan, keterangan, jenis)
+            showFeedback("Pinjaman $jenis untuk ${karyawan.nama} disimpan.")
         }
     }
 

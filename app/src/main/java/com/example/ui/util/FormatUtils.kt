@@ -13,9 +13,18 @@ private val whitespaceCollapseRegex = Regex("\\s+")
 fun formatRupiah(amount: Long): String {
     val formatter = NumberFormat.getCurrencyInstance(indonesianLocale)
     formatter.maximumFractionDigits = 0
-    return formatter.format(amount).replace("Rp", "Rp ")
+    val absAmount = if (amount == Long.MIN_VALUE) Long.MAX_VALUE else kotlin.math.abs(amount)
+    val formatted = formatter.format(absAmount)
+        .replace("Rp", "Rp ")
+        .replace(Regex("[()\\-]"), "")
         .replace(Regex("\\s+"), " ")
         .trim()
+    return if (amount < 0L) "-$formatted" else formatted
+}
+
+fun formatNumberPlain(amount: Long): String {
+    val formatter = NumberFormat.getIntegerInstance(indonesianLocale)
+    return formatter.format(amount)
 }
 
 fun formatDateShort(timestamp: Long): String {

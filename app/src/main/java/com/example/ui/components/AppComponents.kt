@@ -38,10 +38,19 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.EventRepeat
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.ShoppingBasket
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Home
@@ -494,7 +503,8 @@ fun MetricMiniTile(
     label: String,
     value: String,
     accentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     Surface(
         modifier = modifier,
@@ -503,17 +513,20 @@ fun MetricMiniTile(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 10.dp else 12.dp,
+                vertical = if (compact) 7.dp else 12.dp
+            ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(4.dp)
-                    .height(34.dp)
+                    .width(if (compact) 3.5.dp else 4.dp)
+                    .height(if (compact) 28.dp else 34.dp)
                     .clip(CircleShape)
                     .background(accentColor)
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(if (compact) 8.dp else 10.dp))
             Column {
                 Text(
                     text = label,
@@ -524,7 +537,7 @@ fun MetricMiniTile(
                 )
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -579,4 +592,132 @@ fun ThemeModeSelector(
         }
     }
 }
+
+data class CategoryTabItem(
+    val key: String,
+    val label: String,
+    val icon: ImageVector,
+    val testTag: String = ""
+)
+
+val SimpananCategoryTabs = listOf(
+    CategoryTabItem("Semua", "Semua", Icons.Rounded.GridView, "tab_semua"),
+    CategoryTabItem("Pokok", "Pokok", Icons.Rounded.Shield, "tab_pokok"),
+    CategoryTabItem("Wajib", "Wajib", Icons.Rounded.EventRepeat, "tab_wajib"),
+    CategoryTabItem("SHR", "SHR", Icons.Rounded.CardGiftcard, "tab_shr"),
+    CategoryTabItem("Sukarela", "Sukarela", Icons.Rounded.Savings, "tab_sukarela"),
+    CategoryTabItem("Sembako", "Sembako", Icons.Rounded.ShoppingBasket, "tab_sembako")
+)
+
+val PinjamanCategoryTabs = listOf(
+    CategoryTabItem("Semua", "Semua", Icons.Rounded.GridView, "tab_semua"),
+    CategoryTabItem("Uang", "Uang", Icons.Rounded.Payments, "tab_uang"),
+    CategoryTabItem("Toko", "Toko", Icons.Rounded.Storefront, "tab_toko"),
+    CategoryTabItem("Sembako", "Sembako", Icons.Rounded.ShoppingBasket, "tab_sembako")
+)
+
+val SimpananFormJenisList = listOf("Pokok", "Wajib", "SHR", "Sukarela", "Sembako")
+val PinjamanFormJenisList = listOf("Uang", "Toko", "Sembako")
+
+fun matchesSimpananJenis(itemJenis: String, selectedTab: String): Boolean {
+    if (selectedTab == "Semua") return true
+    if (selectedTab == "SHR") {
+        return itemJenis.equals("SHR", ignoreCase = true) ||
+            itemJenis.equals("Hari Raya", ignoreCase = true)
+    }
+    return itemJenis.equals(selectedTab, ignoreCase = true)
+}
+
+fun matchesPinjamanJenis(itemJenis: String, selectedTab: String): Boolean {
+    if (selectedTab == "Semua") return true
+    return itemJenis.equals(selectedTab, ignoreCase = true)
+}
+
+@Composable
+fun SymmetricCategoryTabBar(
+    tabs: List<CategoryTabItem>,
+    selectedKey: String,
+    accentColor: Color,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    horizontalPadding: androidx.compose.ui.unit.Dp? = null
+) {
+    val isDense = tabs.size >= 6
+    val resolvedPadding = horizontalPadding ?: if (isDense) 12.dp else 20.dp
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = resolvedPadding, vertical = 4.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(if (isDense) 2.dp else 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isDense) 1.dp else 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEach { tab ->
+                val selected = selectedKey == tab.key
+                val bgColor by animateColorAsState(
+                    targetValue = if (selected) accentColor.copy(alpha = 0.18f) else Color.Transparent,
+                    animationSpec = tween(160),
+                    label = "tab_bg_${tab.key}"
+                )
+                val fgColor by animateColorAsState(
+                    targetValue = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(160),
+                    label = "tab_fg_${tab.key}"
+                )
+                Surface(
+                    onClick = { onSelect(tab.key) },
+                    shape = RoundedCornerShape(11.dp),
+                    color = bgColor,
+                    border = if (selected) {
+                        BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
+                    } else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .let { if (tab.testTag.isNotEmpty()) it.testTag(tab.testTag) else it }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (isDense) 1.dp else 2.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = fgColor,
+                            modifier = Modifier.size(if (isDense) 14.dp else 16.dp)
+                        )
+                        Text(
+                            text = tab.label,
+                            style = if (isDense) {
+                                MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = androidx.compose.ui.unit.TextUnit(10f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            } else {
+                                MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            },
+                            color = fgColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 

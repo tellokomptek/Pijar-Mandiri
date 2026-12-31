@@ -28,6 +28,7 @@ data class PijarAccents(
     val slate: Color,
     val heroStart: Color,
     val heroEnd: Color,
+    val negativeOnHero: Color,
     val isDark: Boolean
 )
 
@@ -41,6 +42,7 @@ private val LightAccents = PijarAccents(
     slate = AccentSlateLight,
     heroStart = HeroGradientLightStart,
     heroEnd = HeroGradientLightEnd,
+    negativeOnHero = HeroNegativeMutedRed,
     isDark = false
 )
 
@@ -54,6 +56,7 @@ private val DarkAccents = PijarAccents(
     slate = AccentSlateDark,
     heroStart = HeroGradientDarkStart,
     heroEnd = HeroGradientDarkEnd,
+    negativeOnHero = HeroNegativeMutedRed,
     isDark = true
 )
 
